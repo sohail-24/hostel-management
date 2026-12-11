@@ -7,6 +7,32 @@ import { decodeBase64ToUint8 } from '@worker/modules/admissions/security';
 import type { AppEnv, AuthenticatedTenantSession } from '@worker/types/context';
 import { AppError } from '@worker/types/errors';
 
+export function buildSafeContentDisposition(
+  disposition: 'inline' | 'attachment',
+  rawFileName: string
+): string {
+  const cleaned = rawFileName
+    // Strip ASCII control chars including CR, LF, NUL
+    .replace(/[\x00-\x1F\x7F]/g, '')
+    // Replace path separators, quotes, and semicolons to prevent header parameter injection
+    .replace(/["\\/;]/g, '_')
+    .trim();
+
+  const safeUnicode = cleaned.length > 0 ? cleaned.slice(0, 180) : 'document';
+  const asciiFallbackRaw = safeUnicode.replace(/[^\x20-\x7E]/g, '_').trim();
+  const asciiFallback = asciiFallbackRaw.length > 0 ? asciiFallbackRaw : 'document';
+
+  const hasNonAscii = /[^\x20-\x7E]/.test(safeUnicode);
+  if (!hasNonAscii) {
+    return `${disposition}; filename="${asciiFallback}"`;
+  }
+  const rfc5987 = encodeURIComponent(safeUnicode).replace(
+    /['()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+  return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${rfc5987}`;
+}
+
 export type TenantAdmissionsServiceRunner = <T>(
   c: Context<AppEnv>,
   fn: (admissions: HostelAdmissionsService) => Promise<T>
@@ -373,7 +399,10 @@ export function registerTenantAdmissionsRoutes(
         status: 200,
         headers: {
           'Content-Type': doc.mimeType,
-          'Content-Disposition': `inline; filename="${doc.fileName}"`,
+          'Content-Disposition': buildSafeContentDisposition(
+            'inline',
+            doc.fileName
+          ),
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'private, no-store',
         },
@@ -849,7 +878,10 @@ export function registerTenantAdmissionsRoutes(
         status: 200,
         headers: {
           'Content-Type': doc.mimeType,
-          'Content-Disposition': `inline; filename="${doc.fileName}"`,
+          'Content-Disposition': buildSafeContentDisposition(
+            'inline',
+            doc.fileName
+          ),
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'private, no-store',
         },

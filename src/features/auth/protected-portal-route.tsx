@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   AuthApiError,
@@ -16,6 +16,7 @@ interface ProtectedPortalRouteProps {
     session: AuthenticatedSessionInfo;
     onLogout: () => Promise<void>;
     isLoggingOut: boolean;
+    onRefreshSession: () => Promise<void>;
   }) => ReactNode;
 }
 
@@ -63,6 +64,15 @@ export function ProtectedPortalRoute({
     return () => {
       active = false;
     };
+  }, [role, activeHostelSlug]);
+
+  const handleRefreshSession = useCallback(async () => {
+    try {
+      const verifiedSession = await fetchPortalSession(role, activeHostelSlug);
+      setSession(verifiedSession);
+    } catch {
+      // Preserve current session state if background refresh fails transiently
+    }
   }, [role, activeHostelSlug]);
 
   const handleLogout = async () => {
@@ -117,5 +127,14 @@ export function ProtectedPortalRoute({
     );
   }
 
-  return <>{children({ session, onLogout: handleLogout, isLoggingOut })}</>;
+  return (
+    <>
+      {children({
+        session,
+        onLogout: handleLogout,
+        isLoggingOut,
+        onRefreshSession: handleRefreshSession,
+      })}
+    </>
+  );
 }

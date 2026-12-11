@@ -1668,6 +1668,11 @@ export class DrizzleAdmissionsRepository implements AdmissionsStore {
           })
           .from(studentApplications)
           .where(eq(studentApplications.linkedStudentId, prof.id))
+          .orderBy(
+            sql`CASE WHEN ${studentApplications.deletedAt} IS NULL THEN 0 ELSE 1 END`,
+            desc(studentApplications.submittedAt),
+            desc(studentApplications.createdAt)
+          )
           .limit(1),
         this.db
           .select()
@@ -1864,6 +1869,11 @@ export class DrizzleAdmissionsRepository implements AdmissionsStore {
         eq(studentApplications.linkedStudentId, studentProfiles.id)
       )
       .where(eq(studentProfiles.userId, userId))
+      .orderBy(
+        sql`CASE WHEN ${studentApplications.deletedAt} IS NULL THEN 0 ELSE 1 END`,
+        desc(studentApplications.submittedAt),
+        desc(studentApplications.createdAt)
+      )
       .limit(1);
     return rows[0]?.applicationId ?? null;
   }

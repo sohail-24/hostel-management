@@ -39,11 +39,12 @@ export function AppRouter() {
         path="/student/*"
         element={
           <ProtectedPortalRoute role="student">
-            {({ session, onLogout, isLoggingOut }) => (
+            {({ session, onLogout, isLoggingOut, onRefreshSession }) => (
               <StudentPortalPage
                 session={session}
                 onLogout={onLogout}
                 isLoggingOut={isLoggingOut}
+                onRefreshSession={onRefreshSession}
               />
             )}
           </ProtectedPortalRoute>
@@ -123,11 +124,12 @@ export function AppRouter() {
             path="/hostel/:hostelSlug/student/*"
             element={
               <ProtectedPortalRoute role="student">
-                {({ session, onLogout, isLoggingOut }) => (
+                {({ session, onLogout, isLoggingOut, onRefreshSession }) => (
                   <StudentPortalPage
                     session={session}
                     onLogout={onLogout}
                     isLoggingOut={isLoggingOut}
+                    onRefreshSession={onRefreshSession}
                   />
                 )}
               </ProtectedPortalRoute>

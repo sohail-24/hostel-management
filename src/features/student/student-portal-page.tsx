@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   BedDouble,
   Bell,
@@ -19,12 +19,33 @@ import {
   type StudentPortalSnapshotDto,
 } from '@/lib/admissions-api';
 import { formatPaise } from '@/lib/hostel-billing-api';
-import { getPortalConfig } from '@/lib/portals';
+import { getPortalConfig, resolvePortalPaths } from '@/lib/portals';
 
 interface PortalPageProps {
   session: AuthenticatedSessionInfo;
   onLogout: () => Promise<void>;
   isLoggingOut: boolean;
+  onRefreshSession?: () => Promise<void>;
+}
+
+export function resolveStudentModuleFromPath(
+  pathname: string,
+  workspaceBasePath: string,
+  validModuleIds: readonly string[]
+): string {
+  const normalizedBase = workspaceBasePath.replace(/\/+$/, '');
+  const normalizedPath = pathname.replace(/\/+$/, '');
+  if (!normalizedPath.startsWith(normalizedBase)) {
+    return validModuleIds[0] ?? 'overview';
+  }
+  const suffix = normalizedPath.slice(normalizedBase.length).replace(/^\/+/, '');
+  if (!suffix) {
+    return validModuleIds[0] ?? 'overview';
+  }
+  const segment = suffix.split('/')[0] ?? '';
+  return validModuleIds.includes(segment)
+    ? segment
+    : (validModuleIds[0] ?? 'overview');
 }
 
 /**
@@ -37,17 +58,42 @@ export function StudentPortalPage({
   session,
   onLogout,
   isLoggingOut,
+  onRefreshSession,
 }: PortalPageProps) {
   const portal = getPortalConfig('student');
   const { hostelSlug } = useParams<{ hostelSlug?: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
   const resolvedSlug = hostelSlug ?? session.tenant?.tenantSlug;
+  const workspaceBasePath = useMemo(
+    () => resolvePortalPaths('student', hostelSlug).workspacePath,
+    [hostelSlug]
+  );
   const studentApi = useMemo(
     () => createStudentPortalApi(resolvedSlug, session.csrfToken),
     [resolvedSlug, session.csrfToken]
   );
 
-  const [activeModuleId, setActiveModuleId] = useState(
-    portal.plannedModules[0].id
+  const validModuleIds = useMemo(
+    () => portal.plannedModules.map((m) => m.id),
+    [portal.plannedModules]
+  );
+  const activeModuleId = resolveStudentModuleFromPath(
+    location.pathname,
+    workspaceBasePath,
+    validModuleIds
+  );
+  const handleSelectModule = useCallback(
+    (moduleId: string) => {
+      const targetPath =
+        moduleId === 'overview'
+          ? workspaceBasePath
+          : `${workspaceBasePath}/${encodeURIComponent(moduleId)}`;
+      if (location.pathname !== targetPath) {
+        navigate(targetPath);
+      }
+    },
+    [location.pathname, navigate, workspaceBasePath]
   );
   const [snapshot, setSnapshot] = useState<StudentPortalSnapshotDto | null>(
     null
@@ -91,7 +137,7 @@ export function StudentPortalPage({
     <PortalShell
       portal={portal}
       activeModuleId={activeModuleId}
-      onSelectModule={setActiveModuleId}
+      onSelectModule={handleSelectModule}
       session={session}
       onLogout={onLogout}
       isLoggingOut={isLoggingOut}
@@ -468,7 +514,10 @@ export function StudentPortalPage({
                         void studentApi
                           .updateProfileName(trimmed)
                           .then(async () => {
-                            await loadSnapshot();
+                            await Promise.all([
+                              loadSnapshot(),
+                              onRefreshSession?.(),
+                            ]);
                             setEditingName(false);
                             setProfileNotice({
                               kind: 'success',

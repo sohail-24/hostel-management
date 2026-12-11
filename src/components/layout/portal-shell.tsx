@@ -51,6 +51,8 @@ function getModuleIcon(moduleId: string) {
     case 'notices':
     case 'notifications':
       return Bell;
+    case 'profile':
+      return Users;
     case 'students':
     case 'attendance':
       return Users;
