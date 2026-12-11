@@ -1,0 +1,17 @@
+# Cloudflare Tunnel Local Testing Template (Stage 03C.3)
+# Copy this file outside the repo (recommended: ~/.cloudflared/config.yml)
+# or to .cloudflared/config.yml (gitignored).
+# NEVER commit tunnel UUID credentials JSON files, tunnel tokens, or `.dev.vars`.
+
+tunnel: <REPLACE_WITH_LOCAL_TUNNEL_UUID>
+credentials-file: /Users/<YOUR_USER>/.cloudflared/<REPLACE_WITH_LOCAL_TUNNEL_UUID>.json
+
+ingress:
+  # Routes https://hostel.sohaildevops.site to the local Vite frontend + API proxy (port 5173).
+  # Vite forwards `/api/*` and `/health` to Wrangler (`127.0.0.1:8787`) with `changeOrigin: false`,
+  # preserving `Host: hostel.sohaildevops.site` and Cloudflare's `CF-Visitor` / `X-Forwarded-Proto`.
+  - hostname: hostel.sohaildevops.site
+    service: http://127.0.0.1:5173
+    originRequest:
+      httpHostHeader: hostel.sohaildevops.site
+  - service: http_status:404

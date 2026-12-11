@@ -1,0 +1,1 @@
+ALTER TABLE "student_applications" DROP COLUMN "requested_room_type";

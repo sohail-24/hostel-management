@@ -1,0 +1,32 @@
+# Cloudflare Workers configuration (Stage 02C — Local Infrastructure & Staging Prep)
+# NEVER commit production secrets, Neon connection URLs, or API keys here.
+# Local secrets belong strictly in `worker/.dev.vars` (gitignored).
+# Production deployment remains disabled until explicitly approved.
+
+name = "hostel-management-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+APP_ENV = "local"
+ENABLE_DEV_TENANT_PATH_ROUTING = "true"
+PLATFORM_CONTROL_HOSTS = "localhost,control.hostelmanagement.local"
+SECRET_PROVIDER_MODE = "envelope"
+NEON_DRIVER_MODE = "http"
+
+# Local Wrangler R2 simulation binding (uses Miniflare locally until production bucket is approved & created).
+[[r2_buckets]]
+binding = "HOSTEL_STORAGE"
+bucket_name = "hostel-management-storage"
+
+[env.production]
+name = "hostel-management-api-prod"
+
+[env.production.vars]
+APP_ENV = "production"
+ENABLE_DEV_TENANT_PATH_ROUTING = "false"
+PLATFORM_CONTROL_HOSTS = "control.hostelmanagement.example"
+SECRET_PROVIDER_MODE = "unconfigured"
+NEON_DRIVER_MODE = "http"
+# Production `[[env.production.r2_buckets]]` and secret bindings will be activated only after bucket & secret-strategy approval.

@@ -1,0 +1,1 @@
+ALTER TABLE "hostel_domains" ADD COLUMN "verification_token" varchar(128);

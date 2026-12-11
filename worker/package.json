@@ -1,0 +1,32 @@
+{
+  "name": "hostel-management-worker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "typecheck": "tsc --noEmit --pretty false && tsc -p tsconfig.tooling.json --noEmit --pretty false",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "drizzle:generate:control": "drizzle-kit generate --config=drizzle/control/drizzle.config.ts",
+    "drizzle:migrate:control": "drizzle-kit migrate --config=drizzle/control/drizzle.config.ts",
+    "drizzle:check:control": "drizzle-kit check --config=drizzle/control/drizzle.config.ts",
+    "drizzle:generate:hostel": "drizzle-kit generate --config=drizzle/hostel/drizzle.config.ts",
+    "drizzle:check:hostel": "drizzle-kit check --config=drizzle/hostel/drizzle.config.ts",
+    "db:verify:control": "node scripts/verify-control-db.mjs",
+    "auth:bootstrap:super-master": "node --experimental-strip-types scripts/bootstrap-super-master.mjs"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "@types/node": "^26.6.11",
+    "drizzle-kit": "^0.31.11",
+    "typescript": "~5.7.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.169.1"
+  }
+}
