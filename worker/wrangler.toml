@@ -20,6 +20,25 @@ NEON_DRIVER_MODE = "http"
 binding = "HOSTEL_STORAGE"
 bucket_name = "hostel-management-storage"
 
+[env.staging]
+name = "hostel-management-api-staging"
+
+[env.staging.vars]
+APP_ENV = "staging"
+ENABLE_DEV_TENANT_PATH_ROUTING = "false"
+# Set PLATFORM_CONTROL_HOSTS to the assigned staging hostname (e.g. via dashboard or wrangler.toml) before Super Master login.
+PLATFORM_CONTROL_HOSTS = ""
+SECRET_PROVIDER_MODE = "envelope"
+NEON_DRIVER_MODE = "http"
+
+[env.staging.assets]
+directory = "../dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/health"]
+
+# Top-level [[r2_buckets]] is NOT inherited by [env.staging].
+# Add [[env.staging.r2_buckets]] with binding = "HOSTEL_STORAGE" only after a dedicated staging R2 bucket is created.
+
 [env.production]
 name = "hostel-management-api-prod"
 
