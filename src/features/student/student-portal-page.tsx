@@ -64,14 +64,13 @@ export function StudentPortalPage({
   const { hostelSlug } = useParams<{ hostelSlug?: string }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const resolvedSlug = hostelSlug ?? session.tenant?.tenantSlug;
   const workspaceBasePath = useMemo(
     () => resolvePortalPaths('student', hostelSlug).workspacePath,
     [hostelSlug]
   );
   const studentApi = useMemo(
-    () => createStudentPortalApi(resolvedSlug, session.csrfToken),
-    [resolvedSlug, session.csrfToken]
+    () => createStudentPortalApi(hostelSlug, session.csrfToken),
+    [hostelSlug, session.csrfToken]
   );
 
   const validModuleIds = useMemo(

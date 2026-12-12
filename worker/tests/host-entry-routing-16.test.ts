@@ -258,4 +258,56 @@ describe('Host-Aware Portal Entry & Custom Domain Routing', () => {
     );
     expect(studentLoginHtml).toContain('Student Login');
   });
+
+  it('uses /api/tenant on custom domains (even when session.tenant.tenantSlug exists) and /api/dev/hostels/:slug only for explicit dev slug routes', async () => {
+    const billingApiMod = await viteServer.ssrLoadModule(
+      '/src/lib/hostel-billing-api.ts'
+    );
+    const admissionsApiMod = await viteServer.ssrLoadModule(
+      '/src/lib/admissions-api.ts'
+    );
+
+    // Custom domain (no route hostelSlug param): must use /api/tenant and root public paths
+    expect(billingApiMod.getTenantApiPrefix(undefined)).toBe('/api/tenant');
+    expect(
+      admissionsApiMod.buildPublicActionUrl('/register/tok-1', undefined)
+    ).toBe('/register/tok-1');
+
+    // Local development route (/hostel/:hostelSlug/...): uses /api/dev/hostels/:slug
+    expect(billingApiMod.getTenantApiPrefix('sohail-student-residency')).toBe(
+      '/api/dev/hostels/sohail-student-residency'
+    );
+    expect(
+      admissionsApiMod.buildPublicActionUrl(
+        '/register/tok-1',
+        'sohail-student-residency'
+      )
+    ).toBe('/hostel/sohail-student-residency/register/tok-1');
+
+    // Verify staging rejects /api/dev/hostels/... while allowing /api/tenant/... to reach tenant auth
+    const app = createTestWorker();
+    const devBlockedRes = await app.request(
+      'https://hostel-demo.s2prime.com/api/dev/hostels/sohail-student-residency/admin/overview',
+      { method: 'GET', headers: { Host: 'hostel-demo.s2prime.com' } },
+      STAGING_ENV
+    );
+    expect(devBlockedRes.status).toBe(403);
+    const devBlockedJson = (await devBlockedRes.json()) as {
+      error?: { code?: string };
+    };
+    expect(devBlockedJson.error?.code).toBe('DEV_ROUTING_DISABLED');
+
+    const tenantRouteRes = await app.request(
+      'https://hostel-demo.s2prime.com/api/tenant/admin/session',
+      { method: 'GET', headers: { Host: 'hostel-demo.s2prime.com' } },
+      STAGING_ENV
+    );
+    expect(tenantRouteRes.status).toBe(401);
+    const tenantStudentRes = await app.request(
+      'https://hostel-demo.s2prime.com/api/tenant/student/session',
+      { method: 'GET', headers: { Host: 'hostel-demo.s2prime.com' } },
+      STAGING_ENV
+    );
+    expect(tenantStudentRes.status).toBe(401);
+  });
 });

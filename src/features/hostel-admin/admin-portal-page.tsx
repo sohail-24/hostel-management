@@ -58,19 +58,18 @@ export function AdminPortalPage({
 }: PortalPageProps) {
   const portal = getPortalConfig('hostel-admin');
   const { hostelSlug } = useParams<{ hostelSlug?: string }>();
-  const resolvedSlug = hostelSlug ?? session.tenant?.tenantSlug;
 
   const api = useMemo(
-    () => createHostelBillingApi(resolvedSlug, session.csrfToken),
-    [resolvedSlug, session.csrfToken]
+    () => createHostelBillingApi(hostelSlug, session.csrfToken),
+    [hostelSlug, session.csrfToken]
   );
   const admissionsApi = useMemo(
-    () => createHostelAdmissionsApi(resolvedSlug, session.csrfToken),
-    [resolvedSlug, session.csrfToken]
+    () => createHostelAdmissionsApi(hostelSlug, session.csrfToken),
+    [hostelSlug, session.csrfToken]
   );
   const subApi = useMemo(
-    () => createHostelAdminSubscriptionApi(resolvedSlug, session.csrfToken),
-    [resolvedSlug, session.csrfToken]
+    () => createHostelAdminSubscriptionApi(hostelSlug, session.csrfToken),
+    [hostelSlug, session.csrfToken]
   );
 
   const [activeModuleId, setActiveModuleId] = useState(
@@ -266,7 +265,7 @@ export function AdminPortalPage({
 
         {activeModuleId === 'admissions' ? (
           <AdmissionsQrPanel
-            hostelSlug={resolvedSlug}
+            hostelSlug={hostelSlug}
             admissionsApi={admissionsApi}
             alerts={adminAlerts}
             onRefreshWorkspace={loadWorkspaceData}
