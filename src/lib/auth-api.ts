@@ -128,6 +128,24 @@ async function performRequest(
   }
 }
 
+export type HostEntryResolution =
+  | { readonly plane: 'CONTROL_PLANE' }
+  | {
+      readonly plane: 'TENANT_PLANE';
+      readonly tenant: {
+        readonly displayName: string;
+        readonly canonicalDomain: string;
+      };
+    };
+
+export async function fetchHostEntryResolution(): Promise<HostEntryResolution> {
+  const res = await performRequest('/api/entry', { method: 'GET' });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  return (await res.json()) as HostEntryResolution;
+}
+
 export interface DevTenantAvailabilityInfo {
   readonly available: boolean;
   readonly tenantId: string;

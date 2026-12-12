@@ -3,6 +3,7 @@ import { ProtectedPortalRoute } from '@/features/auth/protected-portal-route';
 import { HostelTenantEntryPage } from '@/features/entry/hostel-tenant-entry-page';
 import { NotFoundPage } from '@/features/entry/not-found-page';
 import { PortalLoginPage } from '@/features/entry/portal-login-page';
+import { RootEntryPage } from '@/features/entry/root-entry-page';
 import { AdminPortalPage } from '@/features/hostel-admin/admin-portal-page';
 import { PublicActivationPage } from '@/features/public-admission/public-activation-page';
 import { PublicCorrectionPage } from '@/features/public-admission/public-correction-page';
@@ -18,8 +19,8 @@ const DEV_PATH_ROUTING_ENABLED =
 export function AppRouter() {
   return (
     <Routes>
-      {/* Root SaaS entry renders exclusively the Super Master Control Plane login */}
-      <Route path="/" element={<PortalLoginPage role="super-master" />} />
+      {/* Host-aware root entry: Super Master on control host, Hostel Admin on verified tenant domain */}
+      <Route path="/" element={<RootEntryPage />} />
 
       {/* Public QR Admission, Field-Locked Correction & Account Activation */}
       <Route path="/register/:token" element={<PublicRegisterPage />} />

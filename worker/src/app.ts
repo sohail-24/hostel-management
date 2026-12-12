@@ -581,6 +581,30 @@ export function createApp(deps: AppDependencies = {}): Hono<AppEnv> {
   app.use(`${ROUTE_PREFIXES.PLATFORM}/*`, domainResolver);
   app.use(`${ROUTE_PREFIXES.TENANT}/*`, domainResolver);
 
+  // Host-aware root entry classification for the SPA `/` route.
+  app.get('/api/entry', domainResolver, (c) => {
+    c.header('Cache-Control', 'no-store');
+    const requestPlane = c.get('requestPlane');
+    if (requestPlane === 'CONTROL_PLANE') {
+      return c.json({ plane: 'CONTROL_PLANE' as const });
+    }
+    const tenantContext = c.get('tenantContext');
+    if (!tenantContext) {
+      throw new AppError(
+        'TENANT_CONTEXT_MISSING',
+        'Tenant context could not be resolved.',
+        404
+      );
+    }
+    return c.json({
+      plane: 'TENANT_PLANE' as const,
+      tenant: {
+        displayName: tenantContext.displayName,
+        canonicalDomain: tenantContext.canonicalDomain,
+      },
+    });
+  });
+
   app.route(
     ROUTE_PREFIXES.PLATFORM,
     createPlatformRoutes(

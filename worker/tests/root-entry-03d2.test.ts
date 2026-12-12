@@ -72,8 +72,27 @@ describe('Stage 03D.2 — Root Entry Page Simplified to Super Master Login Only'
     await viteServer?.close();
   });
 
-  it('renders ONLY the Super Master login interface at `/` without Student Login, Hostel Admin Login, or hostel shortcuts', async () => {
-    const html = await renderRoute('/');
+  it('renders fail-closed domain check on `/` SSR and renders ONLY Super Master login when resolved to CONTROL_PLANE', async () => {
+    const ssrHtml = await renderRoute('/');
+    expect(ssrHtml).toContain('Verifying portal domain');
+    expect(ssrHtml).not.toContain('Student Login');
+    expect(ssrHtml).not.toContain('Hostel Admin Login');
+
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { StaticRouter } = await import('react-router-dom');
+    const { RootEntryPage } = await viteServer.ssrLoadModule(
+      '/src/features/entry/root-entry-page.tsx'
+    );
+    const html = renderToStaticMarkup(
+      React.createElement(
+        StaticRouter,
+        { location: '/' },
+        React.createElement(RootEntryPage, {
+          initialEntry: { plane: 'CONTROL_PLANE' },
+        })
+      )
+    );
 
     expect(html).toContain('HOSTEL MANAGEMENT');
     expect(html).toContain('Super Master Login');
