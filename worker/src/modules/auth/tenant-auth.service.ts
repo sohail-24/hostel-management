@@ -7,9 +7,9 @@ import {
 import type { LoginRateLimiter } from '@worker/security/rate-limiter';
 import {
   generateOpaqueToken,
+  SESSION_ABSOLUTE_MAX_SECONDS,
   SESSION_IDLE_TIMEOUT_SECONDS,
   SESSION_TOUCH_INTERVAL_SECONDS,
-  SESSION_TTL_SECONDS,
   sha256Hex,
 } from '@worker/security/session';
 import type {
@@ -83,7 +83,9 @@ export class TenantAuthService {
       await this.repo.updatePasswordHash(user.id, upgradedHash, now);
     }
 
-    const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000);
+    const expiresAt = new Date(
+      now.getTime() + SESSION_IDLE_TIMEOUT_SECONDS * 1000
+    );
     const rawSessionToken = generateOpaqueToken(32);
     const tokenHash = await sha256Hex(rawSessionToken);
     const csrfToken = await deriveCsrfTokenFromSession(rawSessionToken);
@@ -172,7 +174,9 @@ export class TenantAuthService {
       await this.repo.updatePasswordHash(student.id, upgradedHash, now);
     }
 
-    const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000);
+    const expiresAt = new Date(
+      now.getTime() + SESSION_IDLE_TIMEOUT_SECONDS * 1000
+    );
     const rawSessionToken = generateOpaqueToken(32);
     const tokenHash = await sha256Hex(rawSessionToken);
     const csrfToken = await deriveCsrfTokenFromSession(rawSessionToken);
@@ -212,7 +216,11 @@ export class TenantAuthService {
     tenantContext: TenantContext;
     rawSessionToken: string | undefined;
     now?: Date;
-  }): Promise<{ session: AuthenticatedTenantSession; csrfToken: string }> {
+  }): Promise<{
+    session: AuthenticatedTenantSession;
+    csrfToken: string;
+    renewedMaxAgeSeconds?: number;
+  }> {
     if (!input.rawSessionToken) {
       throw new UnauthenticatedError();
     }
@@ -240,6 +248,16 @@ export class TenantAuthService {
       );
     }
 
+    const createdAt = record.createdAt ?? record.lastSeenAt;
+    const absoluteExpiresAtMs =
+      createdAt.getTime() + SESSION_ABSOLUTE_MAX_SECONDS * 1000;
+    if (now.getTime() >= absoluteExpiresAtMs) {
+      await this.repo.revokeSession(record.sessionId, now);
+      throw new UnauthenticatedError(
+        'Session expired after maximum lifetime.'
+      );
+    }
+
     const idleAgeSeconds =
       (now.getTime() - record.lastSeenAt.getTime()) / 1000;
     if (idleAgeSeconds > SESSION_IDLE_TIMEOUT_SECONDS) {
@@ -247,14 +265,27 @@ export class TenantAuthService {
       throw new UnauthenticatedError('Session expired due to inactivity.');
     }
 
+    let effectiveExpiresAt = record.expiresAt;
+    let renewedMaxAgeSeconds: number | undefined;
     if (idleAgeSeconds >= SESSION_TOUCH_INTERVAL_SECONDS) {
-      await this.repo.touchSession(record.sessionId, now);
+      const nextIdleExpiryMs =
+        now.getTime() + SESSION_IDLE_TIMEOUT_SECONDS * 1000;
+      const nextExpiresAt = new Date(
+        Math.min(nextIdleExpiryMs, absoluteExpiresAtMs)
+      );
+      await this.repo.touchSession(record.sessionId, now, nextExpiresAt);
+      effectiveExpiresAt = nextExpiresAt;
+      renewedMaxAgeSeconds = Math.max(
+        1,
+        Math.floor((nextExpiresAt.getTime() - now.getTime()) / 1000)
+      );
     }
 
     const csrfToken = await deriveCsrfTokenFromSession(input.rawSessionToken);
 
     return {
       csrfToken,
+      renewedMaxAgeSeconds,
       session: {
         sessionId: record.sessionId,
         userId: record.userId,
@@ -266,7 +297,7 @@ export class TenantAuthService {
         studentCode: record.studentCode ?? undefined,
         mustResetPassword: Boolean(record.mustResetPassword),
         csrfTokenHash: record.csrfTokenHash,
-        expiresAt: record.expiresAt.toISOString(),
+        expiresAt: effectiveExpiresAt.toISOString(),
       },
     };
   }

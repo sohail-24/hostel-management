@@ -2,6 +2,7 @@ import {
   and,
   desc,
   eq,
+  gt,
   gte,
   inArray,
   isNull,
@@ -30,6 +31,7 @@ import {
   proRataCalculations,
   rooms,
   studentBedAllocations,
+  studentCashPaymentRequests,
   studentFeeAssignments,
   studentFeeOverrides,
   studentFeeRecords,
@@ -311,7 +313,53 @@ export interface SafeDeleteAuditContext {
   readonly requestId?: string | null;
 }
 
+export interface CashPaymentRequestRecord {
+  id: string;
+  feeRecordId: string;
+  studentId: string;
+  amountPaise: number;
+  currency: string;
+  paymentDate: string;
+  notes: string | null;
+  status: string;
+  reviewedByUserId: string | null;
+  reviewedAt: Date | null;
+  rejectionReason: string | null;
+  resultingPaymentId: string | null;
+  idempotencyKey: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface HostelBillingStore extends NotificationStore, PaymentStore {
+  listCashPaymentRequests?(
+    studentId?: string
+  ): Promise<CashPaymentRequestRecord[]>;
+  findCashPaymentRequestById?(
+    requestId: string
+  ): Promise<CashPaymentRequestRecord | null>;
+  findCashPaymentRequestByIdempotencyKey?(
+    studentId: string,
+    idempotencyKey: string
+  ): Promise<CashPaymentRequestRecord | null>;
+  createCashPaymentRequest?(input: {
+    feeRecordId: string;
+    studentId: string;
+    amountPaise: number;
+    currency: string;
+    paymentDate: string;
+    notes: string | null;
+    idempotencyKey: string | null;
+    now: Date;
+  }): Promise<CashPaymentRequestRecord>;
+  updateCashPaymentRequestReview?(input: {
+    requestId: string;
+    status: 'APPROVED' | 'REJECTED';
+    reviewedByUserId: string;
+    rejectionReason: string | null;
+    resultingPaymentId: string | null;
+    now: Date;
+  }): Promise<CashPaymentRequestRecord>;
   // Accommodations & Students
   listBuildings(): Promise<BuildingRecord[]>;
   countBuildings(): Promise<number>;
@@ -381,6 +429,11 @@ export interface HostelBillingStore extends NotificationStore, PaymentStore {
   }>;
 
   listBeds(): Promise<BedRecord[]>;
+  listActiveBedReservations?(
+    now?: Date
+  ): Promise<
+    Array<{ id: string; bedId: string; status: string; expiresAt: Date }>
+  >;
   findBedById(id: string): Promise<BedRecord | null>;
   createBed(input: {
     roomId: string;
@@ -1234,6 +1287,27 @@ export class DrizzleHostelBillingRepository implements HostelBillingStore {
 
   async listBeds(): Promise<BedRecord[]> {
     return this.db.select().from(beds).orderBy(beds.bedCode);
+  }
+
+  async listActiveBedReservations(
+    now = new Date()
+  ): Promise<
+    Array<{ id: string; bedId: string; status: string; expiresAt: Date }>
+  > {
+    return this.db
+      .select({
+        id: bedReservations.id,
+        bedId: bedReservations.bedId,
+        status: bedReservations.status,
+        expiresAt: bedReservations.expiresAt,
+      })
+      .from(bedReservations)
+      .where(
+        and(
+          eq(bedReservations.status, 'ACTIVE'),
+          gt(bedReservations.expiresAt, now)
+        )
+      );
   }
 
   async findBedById(id: string): Promise<BedRecord | null> {
@@ -2657,6 +2731,108 @@ export class DrizzleHostelBillingRepository implements HostelBillingStore {
       .select()
       .from(paymentAttempts)
       .orderBy(desc(paymentAttempts.createdAt));
+  }
+
+  async listCashPaymentRequests(studentId?: string) {
+    try {
+      if (studentId) {
+        return await this.db
+          .select()
+          .from(studentCashPaymentRequests)
+          .where(eq(studentCashPaymentRequests.studentId, studentId))
+          .orderBy(desc(studentCashPaymentRequests.createdAt));
+      }
+      return await this.db
+        .select()
+        .from(studentCashPaymentRequests)
+        .orderBy(desc(studentCashPaymentRequests.createdAt));
+    } catch (err) {
+      let cur: unknown = err;
+      for (let depth = 0; depth < 5 && cur && typeof cur === 'object'; depth += 1) {
+        if ((cur as { code?: string }).code === '42P01') {
+          return [];
+        }
+        cur = (cur as { cause?: unknown }).cause;
+      }
+      throw err;
+    }
+  }
+
+  async findCashPaymentRequestById(requestId: string) {
+    const rows = await this.db
+      .select()
+      .from(studentCashPaymentRequests)
+      .where(eq(studentCashPaymentRequests.id, requestId))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  async findCashPaymentRequestByIdempotencyKey(
+    studentId: string,
+    idempotencyKey: string
+  ) {
+    const rows = await this.db
+      .select()
+      .from(studentCashPaymentRequests)
+      .where(
+        and(
+          eq(studentCashPaymentRequests.studentId, studentId),
+          eq(studentCashPaymentRequests.idempotencyKey, idempotencyKey)
+        )
+      )
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  async createCashPaymentRequest(input: {
+    feeRecordId: string;
+    studentId: string;
+    amountPaise: number;
+    currency: string;
+    paymentDate: string;
+    notes: string | null;
+    idempotencyKey: string | null;
+    now: Date;
+  }) {
+    const rows = await this.db
+      .insert(studentCashPaymentRequests)
+      .values({
+        feeRecordId: input.feeRecordId,
+        studentId: input.studentId,
+        amountPaise: input.amountPaise,
+        currency: input.currency,
+        paymentDate: input.paymentDate,
+        notes: input.notes,
+        status: 'PENDING_VERIFICATION',
+        idempotencyKey: input.idempotencyKey,
+        createdAt: input.now,
+        updatedAt: input.now,
+      })
+      .returning();
+    return rows[0]!;
+  }
+
+  async updateCashPaymentRequestReview(input: {
+    requestId: string;
+    status: 'APPROVED' | 'REJECTED';
+    reviewedByUserId: string;
+    rejectionReason: string | null;
+    resultingPaymentId: string | null;
+    now: Date;
+  }) {
+    const rows = await this.db
+      .update(studentCashPaymentRequests)
+      .set({
+        status: input.status,
+        reviewedByUserId: input.reviewedByUserId,
+        reviewedAt: input.now,
+        rejectionReason: input.rejectionReason,
+        resultingPaymentId: input.resultingPaymentId,
+        updatedAt: input.now,
+      })
+      .where(eq(studentCashPaymentRequests.id, input.requestId))
+      .returning();
+    return rows[0]!;
   }
 
   async listRefunds(studentId?: string): Promise<PaymentRefundRecord[]> {

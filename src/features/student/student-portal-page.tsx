@@ -5,10 +5,8 @@ import {
   Bell,
   CheckCircle2,
   Clock,
-  CreditCard,
   ExternalLink,
   FileText,
-  Pencil,
   RefreshCw,
   UserCheck,
 } from 'lucide-react';
@@ -20,6 +18,7 @@ import {
 } from '@/lib/admissions-api';
 import { formatPaise } from '@/lib/hostel-billing-api';
 import { getPortalConfig, resolvePortalPaths } from '@/lib/portals';
+import { StudentFeesPanel } from './student-fees-panel';
 
 interface PortalPageProps {
   session: AuthenticatedSessionInfo;
@@ -58,7 +57,6 @@ export function StudentPortalPage({
   session,
   onLogout,
   isLoggingOut,
-  onRefreshSession,
 }: PortalPageProps) {
   const portal = getPortalConfig('student');
   const { hostelSlug } = useParams<{ hostelSlug?: string }>();
@@ -99,13 +97,6 @@ export function StudentPortalPage({
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [editingName, setEditingName] = useState(false);
-  const [nameDraft, setNameDraft] = useState('');
-  const [savingName, setSavingName] = useState(false);
-  const [profileNotice, setProfileNotice] = useState<{
-    kind: 'success' | 'error';
-    text: string;
-  } | null>(null);
 
   const loadSnapshot = useCallback(async () => {
     setLoading(true);
@@ -348,73 +339,16 @@ export function StudentPortalPage({
               </div>
             )}
 
-            {/* Fees & Invoices Module */}
-            {activeModuleId === 'fees' && (
-              <div className="space-y-4">
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <div className="flex items-center gap-2 text-slate-900">
-                    <CreditCard className="h-4 w-4 text-emerald-700" />
-                    <h3 className="text-sm font-semibold">
-                      Invoices ({snapshot?.invoices.length ?? 0})
-                    </h3>
-                  </div>
-                  {!snapshot || snapshot.invoices.length === 0 ? (
-                    <p className="mt-3 text-sm text-slate-500">
-                      No invoices have been generated yet. Invoices start after your bed allocation is confirmed.
-                    </p>
-                  ) : (
-                    <div className="mt-3 space-y-2">
-                      {snapshot.invoices.map((inv) => (
-                        <div
-                          key={inv.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
-                        >
-                          <div>
-                            <p className="font-semibold text-slate-900">
-                              {inv.invoiceNumber ?? inv.id} ·{' '}
-                              {inv.billingPeriodLabel}
-                            </p>
-                            <p className="text-slate-500">Due: {inv.dueDate}</p>
-                          </div>
-                          <div className="text-right">
-                            <p className="font-bold text-slate-900">
-                              {formatPaise(inv.amountDuePaise, inv.currency)}
-                            </p>
-                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
-                              {inv.status}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {snapshot && snapshot.payments.length > 0 && (
-                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <h3 className="text-sm font-semibold text-slate-900">
-                      Payments History ({snapshot.payments.length})
-                    </h3>
-                    <div className="mt-3 space-y-2">
-                      {snapshot.payments.map((pay) => (
-                        <div
-                          key={pay.id}
-                          className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                        >
-                          <span>
-                            {pay.paymentMethod} · Ref{' '}
-                            {pay.referenceCode ?? 'Recorded'}
-                          </span>
-                          <span className="font-semibold text-emerald-700">
-                            {formatPaise(pay.amountPaise, pay.currency)} (
-                            {pay.status})
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+            {/* Fees & Receipts Module */}
+            {activeModuleId === 'fees' && snapshot?.hostel && snapshot.profile && (
+              <StudentFeesPanel
+                hostelName={snapshot.hostel.hostelName}
+                studentName={snapshot.profile.fullName}
+                studentCode={snapshot.profile.studentCode}
+                studentEmail={snapshot.profile.email}
+                studentPhone={snapshot.profile.phone}
+                studentApi={studentApi}
+              />
             )}
 
             {/* Notices Module */}
@@ -459,127 +393,14 @@ export function StudentPortalPage({
             {/* Profile Module */}
             {activeModuleId === 'profile' && profile && (
               <div className="space-y-4">
-                {profileNotice && (
-                  <div
-                    className={`rounded-xl border px-4 py-3 text-sm ${
-                      profileNotice.kind === 'success'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                        : 'border-rose-200 bg-rose-50 text-rose-800'
-                    }`}
-                  >
-                    {profileNotice.text}
-                  </div>
-                )}
-
                 {/* Personal Profile Card */}
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-slate-900">
-                      <UserCheck className="h-4 w-4 text-emerald-700" />
-                      <h3 className="text-sm font-semibold">
-                        Personal Profile
-                      </h3>
-                    </div>
-                    {!editingName && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNameDraft(profile.fullName);
-                          setEditingName(true);
-                          setProfileNotice(null);
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                        Edit Profile
-                      </button>
-                    )}
+                  <div className="flex items-center gap-2 text-slate-900">
+                    <UserCheck className="h-4 w-4 text-emerald-700" />
+                    <h3 className="text-sm font-semibold">
+                      Personal Profile
+                    </h3>
                   </div>
-
-                  {editingName && (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const trimmed = nameDraft.trim().replace(/\s+/g, ' ');
-                        if (trimmed.length < 2 || trimmed.length > 160) {
-                          setProfileNotice({
-                            kind: 'error',
-                            text: 'Full name must be between 2 and 160 characters.',
-                          });
-                          return;
-                        }
-                        setSavingName(true);
-                        setProfileNotice(null);
-                        void studentApi
-                          .updateProfileName(trimmed)
-                          .then(async () => {
-                            await Promise.all([
-                              loadSnapshot(),
-                              onRefreshSession?.(),
-                            ]);
-                            setEditingName(false);
-                            setProfileNotice({
-                              kind: 'success',
-                              text: 'Your profile name has been updated. Original admission records remain preserved.',
-                            });
-                          })
-                          .catch((err) => {
-                            setProfileNotice({
-                              kind: 'error',
-                              text:
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Unable to update profile name.',
-                            });
-                          })
-                          .finally(() => setSavingName(false));
-                      }}
-                      className="mt-4 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5"
-                    >
-                      <div>
-                        <label
-                          htmlFor="student-profile-fullname"
-                          className="block text-xs font-medium text-slate-700"
-                        >
-                          Full Name
-                        </label>
-                        <input
-                          id="student-profile-fullname"
-                          type="text"
-                          value={nameDraft}
-                          onChange={(e) => setNameDraft(e.target.value)}
-                          maxLength={160}
-                          required
-                          disabled={savingName}
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none"
-                        />
-                        <p className="mt-1 text-[11px] text-slate-500">
-                          Only your display name is editable. Submitted admission
-                          details remain unchanged.
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="submit"
-                          disabled={savingName}
-                          className="rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                        >
-                          {savingName ? 'Saving...' : 'Save'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={savingName}
-                          onClick={() => {
-                            setEditingName(false);
-                            setProfileNotice(null);
-                          }}
-                          className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </form>
-                  )}
 
                   <dl className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
                     <div>
@@ -799,32 +620,47 @@ export function StudentPortalPage({
                     </p>
                   ) : (
                     <div className="mt-3 space-y-2">
-                      {snapshot.documents.map((doc) => (
-                        <div
-                          key={doc.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
-                        >
-                          <div>
-                            <p className="font-semibold text-slate-900">
-                              {doc.documentType} · {doc.fileName}
-                            </p>
-                            <p className="text-[11px] text-slate-500">
-                              {Math.max(1, Math.round(doc.sizeBytes / 1024))} KB
-                              · Uploaded{' '}
-                              {new Date(doc.createdAt).toLocaleDateString()}
-                            </p>
-                          </div>
-                          <a
-                            href={studentApi.getDocumentUrl(doc.id)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
+                      {snapshot.documents.map((doc) => {
+                        const docUrl = studentApi.getDocumentUrl(doc.id);
+                        const isImage =
+                          doc.documentType === 'PHOTO' ||
+                          /\.(jpe?g|png|webp)$/i.test(doc.fileName);
+                        return (
+                          <div
+                            key={doc.id}
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
                           >
-                            <ExternalLink className="h-3 w-3" />
-                            Open / Preview
-                          </a>
-                        </div>
-                      ))}
+                            <div className="flex min-w-0 items-center gap-3">
+                              {isImage && (
+                                <img
+                                  src={docUrl}
+                                  alt={doc.documentType}
+                                  className="h-14 w-14 shrink-0 rounded-lg border border-slate-200 bg-slate-50 object-contain"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <p className="truncate font-semibold text-slate-900">
+                                  {doc.documentType} · {doc.fileName}
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  {Math.max(1, Math.round(doc.sizeBytes / 1024))} KB
+                                  · Uploaded{' '}
+                                  {new Date(doc.createdAt).toLocaleDateString()}
+                                </p>
+                              </div>
+                            </div>
+                            <a
+                              href={docUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                              Open / Preview
+                            </a>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

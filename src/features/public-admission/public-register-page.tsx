@@ -50,7 +50,25 @@ export function PublicRegisterPage() {
   const [identityDocNumber, setIdentityDocNumber] = useState('');
 
   const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [photoDimensions, setPhotoDimensions] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
   const [confirmAccurate, setConfirmAccurate] = useState(false);
+
+  useEffect(() => {
+    setPhotoDimensions(null);
+    if (!photoFile || typeof URL === 'undefined' || !URL.createObjectURL) {
+      setPhotoPreviewUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(photoFile);
+    setPhotoPreviewUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [photoFile]);
 
   const [idempotencyKey] = useState(() =>
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -139,9 +157,16 @@ export function PublicRegisterPage() {
     };
   }, [api, token]);
 
+  const ALLOWED_PHOTO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
   const validateFile = (file: File | null, label: string): string | null => {
     if (!file) return `${label} is required.`;
-    const maxBytes = meta?.maxDocumentBytes ?? 2 * 1024 * 1024;
+    if (file.size === 0) return `${label} cannot be empty.`;
+    const mime = (file.type || '').trim().toLowerCase();
+    if (!ALLOWED_PHOTO_MIMES.has(mime)) {
+      return `Unsupported file format for ${label}. Please upload a JPEG, PNG, or WebP photograph.`;
+    }
+    const maxBytes = meta?.maxDocumentBytes ?? 5 * 1024 * 1024;
     if (file.size > maxBytes) {
       return `${label} exceeds the ${(maxBytes / (1024 * 1024)).toFixed(0)} MB limit.`;
     }
@@ -450,20 +475,79 @@ export function PublicRegisterPage() {
                 <label className="flex cursor-pointer flex-col gap-1.5 font-medium text-slate-800">
                   <span className="flex items-center gap-1.5">
                     <Upload className="h-4 w-4 text-indigo-600" />
-                    Student Photograph — Required (JPEG, PNG or WebP · Max 2 MB)
+                    Student Photograph — Required (JPEG, PNG or WebP · Max{' '}
+                    {((meta?.maxDocumentBytes ?? 5 * 1024 * 1024) / (1024 * 1024)).toFixed(0)}{' '}
+                    MB)
                   </span>
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
-                    onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)}
+                    onChange={(e) => {
+                      const chosen = e.target.files?.[0] ?? null;
+                      if (!chosen) {
+                        setPhotoFile(null);
+                        setSubmitError(null);
+                        return;
+                      }
+                      const err = validateFile(chosen, 'Student Photograph');
+                      if (err) {
+                        setPhotoFile(null);
+                        setSubmitError(err);
+                        e.target.value = '';
+                        return;
+                      }
+                      setSubmitError(null);
+                      setPhotoFile(chosen);
+                    }}
                     className="text-xs text-slate-600"
                   />
                 </label>
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Your original photograph is uploaded without quality compression.
+                </p>
                 {photoFile && (
-                  <p className="mt-1 flex items-center gap-1 text-emerald-700">
-                    <FileCheck2 className="h-3.5 w-3.5" /> {photoFile.name} (
-                    {(photoFile.size / 1024).toFixed(0)} KB)
-                  </p>
+                  <div className="mt-3 space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+                    {photoPreviewUrl && (
+                      <div className="flex justify-center rounded-lg bg-white p-2 border border-slate-200">
+                        <img
+                          src={photoPreviewUrl}
+                          alt="Selected student photograph preview"
+                          onLoad={(e) =>
+                            setPhotoDimensions({
+                              width: e.currentTarget.naturalWidth,
+                              height: e.currentTarget.naturalHeight,
+                            })
+                          }
+                          className="max-h-56 max-w-full w-auto h-auto rounded-lg object-contain"
+                        />
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="flex items-center gap-1.5 font-medium text-emerald-800 break-all">
+                        <FileCheck2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {photoFile.name} (
+                          {photoFile.size >= 1024 * 1024
+                            ? `${(photoFile.size / (1024 * 1024)).toFixed(2)} MB`
+                            : `${Math.max(1, Math.round(photoFile.size / 1024))} KB`}
+                          {photoDimensions
+                            ? ` · ${photoDimensions.width} × ${photoDimensions.height} px`
+                            : ''}
+                          )
+                        </span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhotoFile(null);
+                          setSubmitError(null);
+                        }}
+                        className="text-[11px] font-semibold text-slate-600 hover:text-rose-700 underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             </div>
@@ -501,11 +585,29 @@ export function PublicRegisterPage() {
                       : `***${identityDocNumber.slice(-4)}`}
                   </strong>
                 </p>
-                <p>
-                  <span className="text-slate-500">Student Photograph:</span>{' '}
-                  <strong>{photoFile?.name ?? 'None selected'}</strong>
-                </p>
+                <div className="space-y-2 pt-1">
+                  <p>
+                    <span className="text-slate-500">Student Photograph:</span>{' '}
+                    <strong>{photoFile?.name ?? 'None selected'}</strong>
+                    {photoDimensions
+                      ? ` (${photoDimensions.width} × ${photoDimensions.height} px)`
+                      : ''}
+                  </p>
+                  {photoPreviewUrl && (
+                    <img
+                      src={photoPreviewUrl}
+                      alt="Student photograph review"
+                      className="max-h-36 max-w-full w-auto h-auto rounded-lg border border-slate-200 bg-white object-contain"
+                    />
+                  )}
+                </div>
               </div>
+
+              {submitting && (
+                <p className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-800">
+                  Uploading original photograph &amp; submitting application...
+                </p>
+              )}
 
               <label className="flex items-start gap-2 rounded-xl border border-slate-200 p-3">
                 <input

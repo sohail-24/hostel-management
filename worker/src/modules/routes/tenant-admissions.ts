@@ -345,6 +345,24 @@ export function registerTenantAdmissionsRoutes(
     return c.json({ permanentQr });
   });
 
+  routes.post('/admin/qr/campaigns/:qrId/rotate', adminGuard, requireCsrf, async (c) => {
+    const session = c.get('tenantSession')!;
+    const qrId = c.req.param('qrId');
+    const campaign = await runWithTenantAdmissions(c, (adm) =>
+      adm.rotateCampaignQr(qrId, session.userId)
+    );
+    return c.json({ campaign });
+  });
+
+  routes.delete('/admin/qr/campaigns/:qrId', adminGuard, requireCsrf, async (c) => {
+    const session = c.get('tenantSession')!;
+    const qrId = c.req.param('qrId');
+    const result = await runWithTenantAdmissions(c, (adm) =>
+      adm.deleteCampaignQr(qrId, session.userId)
+    );
+    return c.json(result);
+  });
+
   routes.post('/admin/qr/:qrId/status', adminGuard, requireCsrf, async (c) => {
     const session = c.get('tenantSession')!;
     const qrId = c.req.param('qrId');
@@ -505,9 +523,79 @@ export function registerTenantAdmissionsRoutes(
             typeof body.finalPricePaise === 'number'
               ? body.finalPricePaise
               : undefined,
+          requestedAdvancePaise:
+            typeof body.requestedAdvancePaise === 'number'
+              ? body.requestedAdvancePaise
+              : undefined,
         })
       );
       return c.json({ preview });
+    }
+  );
+
+  routes.patch(
+    '/admin/applications/:applicationId/advance-request',
+    adminGuard,
+    requireCsrf,
+    async (c) => {
+      const session = c.get('tenantSession')!;
+      const applicationId = c.req.param('applicationId');
+      const body = await readJsonBody(c.req.raw);
+      const requestedAdvancePaise =
+        typeof body.requestedAdvancePaise === 'number'
+          ? body.requestedAdvancePaise
+          : -1;
+      const advanceSummary = await runWithTenantAdmissions(c, (adm) =>
+        adm.updateRequestedAdvance({
+          applicationId,
+          requestedAdvancePaise,
+          actorUserId: session.userId,
+        })
+      );
+      return c.json({ advanceSummary });
+    }
+  );
+
+  routes.post(
+    '/admin/applications/:applicationId/advance-payments',
+    adminGuard,
+    requireCsrf,
+    async (c) => {
+      const session = c.get('tenantSession')!;
+      const applicationId = c.req.param('applicationId');
+      const body = await readJsonBody(c.req.raw);
+      const paymentMethod =
+        body.paymentMethod === 'CASH' ||
+        body.paymentMethod === 'BANK_TRANSFER' ||
+        body.paymentMethod === 'UPI_MANUAL'
+          ? body.paymentMethod
+          : null;
+      if (!paymentMethod) {
+        throw new AppError(
+          'INVALID_PAYMENT_METHOD',
+          'Payment method must be CASH, BANK_TRANSFER, or UPI_MANUAL.',
+          400
+        );
+      }
+      const result = await runWithTenantAdmissions(c, (adm) =>
+        adm.recordAdvancePayment({
+          applicationId,
+          actorUserId: session.userId,
+          amountPaise:
+            typeof body.amountPaise === 'number' ? body.amountPaise : 0,
+          paymentDate:
+            typeof body.paymentDate === 'string' ? body.paymentDate : '',
+          paymentMethod,
+          referenceNumber:
+            typeof body.referenceNumber === 'string'
+              ? body.referenceNumber
+              : null,
+          remarks: typeof body.remarks === 'string' ? body.remarks : null,
+          idempotencyKey:
+            typeof body.idempotencyKey === 'string' ? body.idempotencyKey : null,
+        })
+      );
+      return c.json(result, 201);
     }
   );
 
@@ -552,6 +640,10 @@ export function registerTenantAdmissionsRoutes(
             typeof body.priceAdjustmentReason === 'string'
               ? body.priceAdjustmentReason
               : null,
+          requestedAdvancePaise:
+            typeof body.requestedAdvancePaise === 'number'
+              ? body.requestedAdvancePaise
+              : undefined,
           confirmExplicit: Boolean(body.confirmExplicit),
           idempotencyKey:
             typeof body.idempotencyKey === 'string' ? body.idempotencyKey : null,
@@ -849,15 +941,11 @@ export function registerTenantAdmissionsRoutes(
       await requireCsrf(c, async () => {
         const session = c.get('tenantSession')!;
         assertResetCompleted(session);
-        const body = await readJsonBody(c.req.raw);
-        const updated = await runWithTenantAdmissions(c, (adm) =>
-          adm.updateStudentOwnName({
-            userId: session.userId,
-            fullName:
-              typeof body.fullName === 'string' ? body.fullName : '',
-          })
+        throw new AppError(
+          'FORBIDDEN',
+          'Students cannot edit profile identity details. Contact your Hostel Admin.',
+          403
         );
-        c.res = c.json(updated);
       });
     });
     return c.res;

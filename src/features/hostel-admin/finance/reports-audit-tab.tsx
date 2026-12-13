@@ -162,37 +162,50 @@ export function ReportsAuditTab({
         'Paid Expenses (INR)',
         'Operational Surplus (INR)',
       ],
-      rows: (overview?.performance.monthlyTrends ?? []).map((m) => [
-        m.month,
-        (m.capturedIncomePaise / 100).toFixed(2),
-        (m.incurredExpensesPaise / 100).toFixed(2),
-        (m.paidExpensesPaise / 100).toFixed(2),
-        ((m.capturedIncomePaise - m.incurredExpensesPaise) / 100).toFixed(2),
-      ]),
+      rows: (overview?.performance.monthlyTrends ?? []).map((m) => {
+        const captured = Number.isFinite(m.capturedIncomePaise)
+          ? m.capturedIncomePaise
+          : 0;
+        const incurred =
+          m.expensesIncurredPaise ?? m.incurredExpensesPaise ?? 0;
+        const paid = m.expensesPaidPaise ?? m.paidExpensesPaise ?? 0;
+        return [
+          m.month,
+          (captured / 100).toFixed(2),
+          (incurred / 100).toFixed(2),
+          (paid / 100).toFixed(2),
+          ((captured - incurred) / 100).toFixed(2),
+        ];
+      }),
     };
   };
 
   const activeReport = buildReportRows();
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 min-w-0">
       {/* Report Generator & Exports */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">
-              Financial Reports &amp; Exports
-            </h3>
-            <p className="text-xs text-slate-500">
-              Export CSV (Excel-compatible) or print PDF statements from live
-              tenant ledger data.
-            </p>
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-sm">
+              <Download className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                Financial Reports &amp; Exports
+              </h3>
+              <p className="text-xs text-slate-500">
+                Export CSV (Excel-compatible) or print PDF statements from live
+                tenant ledger data.
+              </p>
+            </div>
           </div>
           <div className="flex flex-wrap gap-2">
             <select
               value={reportType}
               onChange={(e) => setReportType(e.target.value as ReportType)}
-              className="h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
             >
               <option value="CATEGORY_EXPENSES">
                 Category-Wise Expenses
@@ -210,6 +223,7 @@ export function ReportsAuditTab({
               type="button"
               size="sm"
               variant="secondary"
+              className="min-h-[40px] rounded-xl px-3.5 text-xs font-semibold"
               onClick={() =>
                 downloadCsv(
                   `${reportType.toLowerCase()}.csv`,
@@ -218,27 +232,28 @@ export function ReportsAuditTab({
                 )
               }
             >
-              <Download className="mr-1 h-3.5 w-3.5" />
+              <Download className="mr-1.5 h-4 w-4" />
               Export CSV
             </Button>
             <Button
               type="button"
               size="sm"
               variant="secondary"
+              className="min-h-[40px] rounded-xl px-3.5 text-xs font-semibold"
               onClick={() => window.print()}
             >
-              <Printer className="mr-1 h-3.5 w-3.5" />
+              <Printer className="mr-1.5 h-4 w-4" />
               Print / PDF
             </Button>
           </div>
         </div>
 
-        <div className="mt-3 overflow-x-auto">
+        <div className="mt-4 overflow-x-auto">
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+            <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
               <tr>
                 {activeReport.headers.map((h) => (
-                  <th key={h} className="px-3 py-2">
+                  <th key={h} className="px-3.5 py-2.5">
                     {h}
                   </th>
                 ))}
@@ -249,16 +264,16 @@ export function ReportsAuditTab({
                 <tr>
                   <td
                     colSpan={activeReport.headers.length}
-                    className="px-3 py-6 text-center text-slate-500"
+                    className="px-3.5 py-8 text-center text-slate-500"
                   >
                     No rows available for {activeReport.title}.
                   </td>
                 </tr>
               ) : (
                 activeReport.rows.map((row, idx) => (
-                  <tr key={idx}>
+                  <tr key={idx} className="hover:bg-slate-50/70">
                     {row.map((cell, cIdx) => (
-                      <td key={cIdx} className="px-3 py-2 text-slate-700">
+                      <td key={cIdx} className="px-3.5 py-2.5 text-slate-700">
                         {cell}
                       </td>
                     ))}
@@ -272,10 +287,12 @@ export function ReportsAuditTab({
 
       {/* Preserved Billing Adjustments & Pro-Rata Calculations */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center gap-2">
-            <History className="h-4 w-4 text-amber-600" />
-            <h3 className="text-sm font-semibold text-slate-900">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-xs">
+              <History className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               Billing Adjustments ({adjustments.length})
             </h3>
           </div>
@@ -286,7 +303,7 @@ export function ReportsAuditTab({
               adjustments.map((adj) => (
                 <div
                   key={adj.id}
-                  className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 p-2"
+                  className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 p-3"
                 >
                   <div>
                     <Badge className="border-slate-200 bg-white text-slate-700">
@@ -294,7 +311,7 @@ export function ReportsAuditTab({
                     </Badge>
                     <p className="mt-1 text-slate-700">{adj.reason}</p>
                   </div>
-                  <span className="font-semibold">
+                  <span className="font-bold tabular-nums">
                     {formatPaise(adj.amountPaise)}
                   </span>
                 </div>
@@ -303,8 +320,8 @@ export function ReportsAuditTab({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <h3 className="text-sm font-semibold text-slate-900">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs">
+          <h3 className="text-sm sm:text-base font-bold text-slate-900">
             Pro-Rata Calculations ({proRataCalculations.length})
           </h3>
           <div className="mt-3 max-h-64 space-y-2 overflow-y-auto text-xs">
@@ -316,10 +333,10 @@ export function ReportsAuditTab({
               proRataCalculations.map((pr) => (
                 <div
                   key={pr.id}
-                  className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 p-2"
+                  className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 p-3"
                 >
                   <div>
-                    <span className="font-medium text-slate-800">
+                    <span className="font-semibold text-slate-800">
                       {pr.eventType}
                     </span>
                     <p className="text-[11px] text-slate-500">
@@ -327,7 +344,7 @@ export function ReportsAuditTab({
                       {pr.daysInPeriod} days)
                     </p>
                   </div>
-                  <span className="font-semibold">
+                  <span className="font-bold tabular-nums">
                     {formatPaise(pr.netAdjustmentPaise)}
                   </span>
                 </div>
@@ -338,21 +355,23 @@ export function ReportsAuditTab({
       </div>
 
       {/* Preserved Immutable Financial Audit Trail */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 text-indigo-600" />
-          <h3 className="text-sm font-semibold text-slate-900">
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs">
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-xs">
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <h3 className="text-sm sm:text-base font-bold text-slate-900">
             Immutable Financial Audit Ledger ({auditLogs.length})
           </h3>
         </div>
-        <div className="mt-3 max-h-96 overflow-x-auto overflow-y-auto">
+        <div className="mt-4 max-h-96 overflow-x-auto overflow-y-auto">
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+            <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
               <tr>
-                <th className="px-3 py-2">Timestamp</th>
-                <th className="px-3 py-2">Action</th>
-                <th className="px-3 py-2">Entity</th>
-                <th className="px-3 py-2">Reason</th>
+                <th className="px-3.5 py-2.5">Timestamp</th>
+                <th className="px-3.5 py-2.5">Action</th>
+                <th className="px-3.5 py-2.5">Entity</th>
+                <th className="px-3.5 py-2.5">Reason</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -360,26 +379,26 @@ export function ReportsAuditTab({
                 <tr>
                   <td
                     colSpan={4}
-                    className="px-3 py-6 text-center text-slate-500"
+                    className="px-3.5 py-8 text-center text-slate-500"
                   >
                     No financial audit entries recorded yet.
                   </td>
                 </tr>
               ) : (
                 auditLogs.map((log) => (
-                  <tr key={log.id}>
-                    <td className="px-3 py-2 whitespace-nowrap text-slate-600">
+                  <tr key={log.id} className="hover:bg-slate-50/70">
+                    <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-600">
                       {log.createdAt.slice(0, 19).replace('T', ' ')}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-3.5 py-2.5">
                       <Badge className="border-sky-200 bg-sky-50 text-sky-700">
                         {log.action}
                       </Badge>
                     </td>
-                    <td className="px-3 py-2 text-slate-700">
+                    <td className="px-3.5 py-2.5 text-slate-700">
                       {log.entityType}
                     </td>
-                    <td className="px-3 py-2 text-slate-600">
+                    <td className="px-3.5 py-2.5 text-slate-600">
                       {log.reason ?? '—'}
                     </td>
                   </tr>

@@ -159,14 +159,9 @@ export function registerTenantBillingRoutes(
 
   // --- Buildings, Rooms, Beds ---
   routes.get('/admin/accommodations', adminGuard, async (c) => {
-    const data = await runWithTenantBilling(c, async ({ billing }) => {
-      const [buildings, rooms, beds] = await Promise.all([
-        billing.listBuildings(),
-        billing.listRooms(),
-        billing.listBeds(),
-      ]);
-      return { buildings, rooms, beds };
-    });
+    const data = await runWithTenantBilling(c, ({ billing }) =>
+      billing.getAccommodationsOverview()
+    );
     return c.json(data);
   });
 
@@ -1453,18 +1448,240 @@ export function registerTenantBillingRoutes(
     }
   );
 
-  // --- Student Self-Scoped Financial Summary ---
+  // --- Student Self-Scoped Financial Summary & Payments ---
   routes.get('/student/fees', async (c) => {
     await requireStudentSession(c, async () => {
       const session = c.get('tenantSession')!;
       assertResetCompleted(session);
-      const summary = await runWithTenantBilling(c, ({ billing }) =>
-        billing.getStudentFinancialPortalSummary(session.userId)
+      const data = await runWithTenantBilling(
+        c,
+        async ({ billing, gateways }) => {
+          const [summary, razorpayEnabled] = await Promise.all([
+            billing.getStudentFinancialPortalSummary(session.userId),
+            gateways.isRazorpayEnabled(),
+          ]);
+          return { ...summary, razorpayEnabled };
+        }
       );
-      c.res = c.json(summary);
+      c.res = c.json(data);
     });
     return c.res;
   });
+
+  routes.post('/student/fees/razorpay/order', requireCsrf, async (c) => {
+    await requireStudentSession(c, async () => {
+      const session = c.get('tenantSession')!;
+      assertResetCompleted(session);
+      const body = await readJsonBody(c.req.raw);
+      const feeRecordId =
+        typeof body.feeRecordId === 'string' ? body.feeRecordId.trim() : '';
+      const idempotencyKey =
+        typeof body.idempotencyKey === 'string'
+          ? body.idempotencyKey.trim()
+          : null;
+
+      const order = await runWithTenantBilling(
+        c,
+        async ({ billing, gateways }) => {
+          const summary = await billing.getStudentFinancialPortalSummary(
+            session.userId
+          );
+          return gateways.createStudentRazorpayOrder({
+            actorUserId: session.userId,
+            studentId: summary.student.studentId,
+            feeRecordId,
+            idempotencyKey,
+          });
+        }
+      );
+      c.res = c.json({ order }, 201);
+    });
+    return c.res;
+  });
+
+  routes.post('/student/fees/razorpay/verify', requireCsrf, async (c) => {
+    await requireStudentSession(c, async () => {
+      const session = c.get('tenantSession')!;
+      assertResetCompleted(session);
+      const body = await readJsonBody(c.req.raw);
+      const feeRecordId =
+        typeof body.feeRecordId === 'string' ? body.feeRecordId.trim() : '';
+      const razorpayOrderId =
+        typeof body.razorpayOrderId === 'string'
+          ? body.razorpayOrderId.trim()
+          : '';
+      const razorpayPaymentId =
+        typeof body.razorpayPaymentId === 'string'
+          ? body.razorpayPaymentId.trim()
+          : '';
+      const razorpaySignature =
+        typeof body.razorpaySignature === 'string'
+          ? body.razorpaySignature.trim()
+          : '';
+
+      const result = await runWithTenantBilling(
+        c,
+        async ({ billing, gateways }) => {
+          const summary = await billing.getStudentFinancialPortalSummary(
+            session.userId
+          );
+          return gateways.verifyStudentRazorpayPayment({
+            actorUserId: session.userId,
+            studentId: summary.student.studentId,
+            feeRecordId,
+            razorpayOrderId,
+            razorpayPaymentId,
+            razorpaySignature,
+          });
+        }
+      );
+      c.res = c.json(result);
+    });
+    return c.res;
+  });
+
+  routes.post('/student/fees/cash-requests', requireCsrf, async (c) => {
+    await requireStudentSession(c, async () => {
+      const session = c.get('tenantSession')!;
+      assertResetCompleted(session);
+      const body = await readJsonBody(c.req.raw);
+      const feeRecordId =
+        typeof body.feeRecordId === 'string' ? body.feeRecordId.trim() : '';
+      const amountPaise = asInt(body.amountPaise, -1);
+      const paymentDate =
+        typeof body.paymentDate === 'string' && body.paymentDate.trim()
+          ? body.paymentDate.trim()
+          : new Date().toISOString().slice(0, 10);
+      const notes =
+        typeof body.notes === 'string' ? body.notes.trim() : null;
+      const idempotencyKey =
+        typeof body.idempotencyKey === 'string'
+          ? body.idempotencyKey.trim()
+          : null;
+
+      const request = await runWithTenantBilling(c, ({ billing }) =>
+        billing.submitStudentCashPaymentRequest({
+          userId: session.userId,
+          feeRecordId,
+          amountPaise,
+          paymentDate,
+          notes,
+          idempotencyKey,
+          requestId: c.get('requestId'),
+        })
+      );
+      c.res = c.json({ request }, 201);
+    });
+    return c.res;
+  });
+
+  // --- Admin Cash Payment Requests Review ---
+  routes.get('/admin/payments/cash-requests', adminGuard, async (c) => {
+    const status = c.req.query('status') || undefined;
+    const requests = await runWithTenantBilling(c, ({ billing }) =>
+      billing.listAdminCashPaymentRequests(status)
+    );
+    return c.json({ requests });
+  });
+
+  routes.post(
+    '/admin/payments/cash-requests/:requestId/review',
+    adminGuard,
+    requireCsrf,
+    async (c) => {
+      const session = c.get('tenantSession')!;
+      const requestId = c.req.param('requestId');
+      const body = await readJsonBody(c.req.raw);
+      const decision = asEnum(
+        body.decision,
+        new Set<'APPROVE' | 'REJECT'>(['APPROVE', 'REJECT']),
+        'decision'
+      );
+      const rejectionReason =
+        typeof body.rejectionReason === 'string' ? body.rejectionReason : null;
+
+      const result = await runWithTenantBilling(
+        c,
+        async ({ billing, gateways, finance }) => {
+          const allRequests = await billing.listAdminCashPaymentRequests();
+          const target = allRequests.find((r) => r.id === requestId);
+          if (!target) {
+            throw new AppError(
+              'NOT_FOUND',
+              'Cash payment request not found.',
+              404
+            );
+          }
+          if (target.status !== 'PENDING_VERIFICATION') {
+            throw new AppError(
+              'ALREADY_REVIEWED',
+              `This cash payment request has already been ${target.status.toLowerCase()}.`,
+              409
+            );
+          }
+
+          if (decision === 'REJECT') {
+            const updated = await billing.reviewStudentCashPaymentRequest({
+              actorUserId: session.userId,
+              requestId,
+              decision: 'REJECT',
+              rejectionReason,
+              requestIdHeader: c.get('requestId'),
+            });
+            return { request: updated, payment: null };
+          }
+
+          if (finance) {
+            await finance.assertStudentInvoiceEligible(target.feeRecordId);
+          }
+          const targetAccount = finance
+            ? await finance.resolveAccountForStudentPayment({
+                actorUserId: session.userId,
+                paymentMethod: 'CASH',
+                accountId:
+                  typeof body.accountId === 'string' ? body.accountId : null,
+                requestId: c.get('requestId'),
+              })
+            : null;
+
+          const recorded = await gateways.recordOfflinePayment({
+            actorUserId: session.userId,
+            feeRecordId: target.feeRecordId,
+            amountPaise: target.amountPaise,
+            paymentMethod: 'CASH',
+            referenceCode: 'Cash Request Verified',
+            paymentDate: target.paymentDate,
+            idempotencyKey: `cash-req-approve:${target.id}`,
+            requestId: c.get('requestId'),
+          });
+
+          if (finance && targetAccount) {
+            await finance.creditStudentPaymentToAccount({
+              actorUserId: session.userId,
+              accountId: targetAccount.id,
+              paymentId: recorded.id,
+              amountPaise: recorded.amountPaise,
+              transactionDate: target.paymentDate,
+              studentName: target.studentName,
+              invoiceLabel: target.invoiceNumber,
+              referenceCode: 'Cash Request Verified',
+            });
+          }
+
+          const updated = await billing.reviewStudentCashPaymentRequest({
+            actorUserId: session.userId,
+            requestId,
+            decision: 'APPROVE',
+            resultingPaymentId: recorded.id,
+            requestIdHeader: c.get('requestId'),
+          });
+          return { request: updated, payment: recorded };
+        }
+      );
+
+      return c.json(result);
+    }
+  );
 
   registerTenantFinanceRoutes(routes, {
     adminGuard,

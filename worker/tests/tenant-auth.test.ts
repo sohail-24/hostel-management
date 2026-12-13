@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '@worker/app';
 import type { TenantAuthServiceRunner } from '@worker/middleware/auth-session';
 import type {
@@ -13,6 +13,11 @@ import type {
 } from '@worker/modules/domains/repository';
 import { UnconfiguredSecretProvider } from '@worker/modules/secrets';
 import { hashPassword } from '@worker/security/password';
+import {
+  SESSION_ABSOLUTE_MAX_SECONDS,
+  SESSION_IDLE_TIMEOUT_SECONDS,
+  SESSION_TOUCH_INTERVAL_SECONDS,
+} from '@worker/security/session';
 import type { WorkerEnv } from '@worker/types/context';
 
 const TEST_ENV: WorkerEnv = {
@@ -104,6 +109,8 @@ function createTenantTestHarness(usersByHostel: {
         role: 'HOSTEL_ADMIN' | 'STUDENT';
         csrfTokenHash: string;
         boundDomain: string;
+        createdAt: Date;
+        lastSeenAt: Date;
         expiresAt: Date;
         revokedAt: Date | null;
       }
@@ -140,12 +147,15 @@ function createTenantTestHarness(usersByHostel: {
       async updateLastLogin() {},
       async createSession(input) {
         const sessionId = `ts-${sessions.size + 1}`;
+        const createdAt = new Date();
         sessions.set(input.tokenHash, {
           sessionId,
           userId: input.hostelUserId,
           role: input.role,
           csrfTokenHash: input.csrfTokenHash,
           boundDomain: input.boundDomain,
+          createdAt,
+          lastSeenAt: createdAt,
           expiresAt: input.expiresAt,
           revokedAt: null,
         });
@@ -169,14 +179,24 @@ function createTenantTestHarness(usersByHostel: {
           userStatus: user.status,
           boundDomain: s.boundDomain,
           csrfTokenHash: s.csrfTokenHash,
-          lastSeenAt: now,
+          createdAt: s.createdAt,
+          lastSeenAt: s.lastSeenAt,
           expiresAt: s.expiresAt,
           studentProfileId: student?.studentProfileId ?? null,
           studentCode: student?.studentCode ?? null,
           residencyStatus: student?.residencyStatus ?? null,
         };
       },
-      async touchSession() {},
+      async touchSession(sessionId, now, expiresAt) {
+        for (const s of sessions.values()) {
+          if (s.sessionId === sessionId) {
+            s.lastSeenAt = now;
+            if (expiresAt) {
+              s.expiresAt = expiresAt;
+            }
+          }
+        }
+      },
       async revokeSession(sessionId, now) {
         for (const s of sessions.values()) {
           if (s.sessionId === sessionId) s.revokedAt = now;
@@ -501,5 +521,276 @@ describe('Hostel Admin & Student Tenant Authentication', () => {
       TEST_ENV
     );
     expect(checkSessionAfterLogout.status).toBe(401);
+  });
+});
+
+describe('Stage 17F.2 — Student & Tenant Session Persistence Policy', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function extractMaxAge(setCookieHeader: string | null): number | null {
+    if (!setCookieHeader) return null;
+    const match = /Max-Age=(\d+)/i.exec(setCookieHeader);
+    return match ? Number(match[1]) : null;
+  }
+
+  it('persists student sessions past 5 minutes, renews 7-day idle window on activity, caps at 30 days, and enforces logout/isolation', async () => {
+    vi.useFakeTimers();
+    const t0 = new Date('2026-12-01T09:00:00.000Z');
+    vi.setSystemTime(t0);
+
+    const adminPassHash = await hashPassword('WardenSecret!123');
+    const studentPassHash = await hashPassword('StudentSecret!123');
+
+    const app = createTenantTestHarness({
+      aAdmins: [
+        {
+          id: 'adm-a-1',
+          email: 'warden@hostela.com',
+          fullName: 'Warden Alpha',
+          role: 'HOSTEL_ADMIN',
+          passwordHash: adminPassHash,
+          status: 'ACTIVE',
+        },
+      ],
+      aStudents: [
+        {
+          id: 'stu-a-1',
+          email: 'resident@hostela.com',
+          fullName: 'Student Alpha',
+          role: 'STUDENT',
+          passwordHash: studentPassHash,
+          status: 'ACTIVE',
+          studentProfileId: 'prof-a-1',
+          studentCode: 'STC-969231',
+          residencyStatus: 'ACTIVE',
+        },
+      ],
+      bAdmins: [],
+      bStudents: [],
+    });
+
+    // 1. Login issues 7-day cookie (Max-Age=604800) with HttpOnly, SameSite=Lax, Path=/api/tenant.
+    const loginRes = await app.request(
+      'http://www.hostela.com/api/tenant/auth/student/login',
+      {
+        method: 'POST',
+        headers: { Host: 'www.hostela.com', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: 'STC-969231',
+          password: 'StudentSecret!123',
+        }),
+      },
+      TEST_ENV
+    );
+    expect(loginRes.status).toBe(200);
+    const loginSetCookie = loginRes.headers.get('set-cookie') ?? '';
+    expect(loginSetCookie).toContain('HttpOnly');
+    expect(loginSetCookie).toContain('SameSite=Lax');
+    expect(loginSetCookie).toContain('Path=/api/tenant');
+    expect(extractMaxAge(loginSetCookie)).toBe(SESSION_IDLE_TIMEOUT_SECONDS);
+
+    const loginBody = (await loginRes.json()) as {
+      csrfToken: string;
+      expiresAt: string;
+    };
+    expect(new Date(loginBody.expiresAt).getTime()).toBe(
+      t0.getTime() + SESSION_IDLE_TIMEOUT_SECONDS * 1000
+    );
+    const cookie = loginSetCookie.split(';')[0]!;
+
+    // 2. Remains authenticated after 5 minutes and 1 hour; cookie Max-Age is refreshed on touch.
+    vi.setSystemTime(
+      new Date(t0.getTime() + (SESSION_TOUCH_INTERVAL_SECONDS + 15) * 1000)
+    );
+    const after5m = await app.request(
+      'http://www.hostela.com/api/tenant/auth/session',
+      { headers: { Host: 'www.hostela.com', Cookie: cookie } },
+      TEST_ENV
+    );
+    expect(after5m.status).toBe(200);
+    expect(extractMaxAge(after5m.headers.get('set-cookie'))).toBe(
+      SESSION_IDLE_TIMEOUT_SECONDS
+    );
+
+    vi.setSystemTime(new Date(t0.getTime() + 60 * 60 * 1000));
+    const after1h = await app.request(
+      'http://www.hostela.com/api/tenant/student/session',
+      { headers: { Host: 'www.hostela.com', Cookie: cookie } },
+      TEST_ENV
+    );
+    expect(after1h.status).toBe(200);
+    expect(extractMaxAge(after1h.headers.get('set-cookie'))).toBe(
+      SESSION_IDLE_TIMEOUT_SECONDS
+    );
+
+    // 3. Role & tenant isolation remain intact.
+    const studentAsAdmin = await app.request(
+      'http://www.hostela.com/api/tenant/admin/session',
+      { headers: { Host: 'www.hostela.com', Cookie: cookie } },
+      TEST_ENV
+    );
+    expect(studentAsAdmin.status).toBe(403);
+
+    const crossTenant = await app.request(
+      'http://www.hostelb.in/api/tenant/student/session',
+      { headers: { Host: 'www.hostelb.in', Cookie: cookie } },
+      TEST_ENV
+    );
+    expect(crossTenant.status).toBe(401);
+
+    // 4. Sliding renewal across days 4, 10, 16, 22, 27 without exceeding 30-day absolute cap.
+    for (const day of [4, 10, 16, 22]) {
+      vi.setSystemTime(new Date(t0.getTime() + day * 24 * 60 * 60 * 1000));
+      const res = await app.request(
+        'http://www.hostela.com/api/tenant/auth/session',
+        { headers: { Host: 'www.hostela.com', Cookie: cookie } },
+        TEST_ENV
+      );
+      expect(res.status).toBe(200);
+      expect(extractMaxAge(res.headers.get('set-cookie'))).toBe(
+        SESSION_IDLE_TIMEOUT_SECONDS
+      );
+    }
+
+    // On day 27, only 3 days remain until 30-day absolute cap.
+    const day27 = new Date(t0.getTime() + 27 * 24 * 60 * 60 * 1000);
+    vi.setSystemTime(day27);
+    const onDay27 = await app.request(
+      'http://www.hostela.com/api/tenant/auth/session',
+      { headers: { Host: 'www.hostela.com', Cookie: cookie } },
+      TEST_ENV
+    );
+    expect(onDay27.status).toBe(200);
+    const expectedRemainingSeconds = 3 * 24 * 60 * 60;
+    expect(extractMaxAge(onDay27.headers.get('set-cookie'))).toBe(
+      expectedRemainingSeconds
+    );
+    const day27Body = (await onDay27.json()) as { expiresAt: string };
+    expect(new Date(day27Body.expiresAt).getTime()).toBe(
+      t0.getTime() + SESSION_ABSOLUTE_MAX_SECONDS * 1000
+    );
+
+    // 5. At 30 days + 1 second, absolute maximum lifetime is reached and rejected.
+    vi.setSystemTime(
+      new Date(t0.getTime() + (SESSION_ABSOLUTE_MAX_SECONDS + 1) * 1000)
+    );
+    const afterAbsoluteMax = await app.request(
+      'http://www.hostela.com/api/tenant/auth/session',
+      { headers: { Host: 'www.hostela.com', Cookie: cookie } },
+      TEST_ENV
+    );
+    expect(afterAbsoluteMax.status).toBe(401);
+  });
+
+  it('revokes session on >7 days inactivity and on explicit logout without allowing revival', async () => {
+    vi.useFakeTimers();
+    const t0 = new Date('2026-12-01T09:00:00.000Z');
+    vi.setSystemTime(t0);
+
+    const studentPassHash = await hashPassword('StudentSecret!123');
+    const app = createTenantTestHarness({
+      aAdmins: [],
+      aStudents: [
+        {
+          id: 'stu-a-1',
+          email: 'resident@hostela.com',
+          fullName: 'Student Alpha',
+          role: 'STUDENT',
+          passwordHash: studentPassHash,
+          status: 'ACTIVE',
+          studentProfileId: 'prof-a-1',
+          studentCode: 'STC-969231',
+          residencyStatus: 'ACTIVE',
+        },
+      ],
+      bAdmins: [],
+      bStudents: [],
+    });
+
+    const loginRes = await app.request(
+      'http://www.hostela.com/api/tenant/auth/student/login',
+      {
+        method: 'POST',
+        headers: { Host: 'www.hostela.com', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: 'STC-969231',
+          password: 'StudentSecret!123',
+        }),
+      },
+      TEST_ENV
+    );
+    const cookie1 = loginRes.headers.get('set-cookie')!.split(';')[0]!;
+
+    // >7 days idle expires and remains rejected.
+    vi.setSystemTime(
+      new Date(t0.getTime() + (SESSION_IDLE_TIMEOUT_SECONDS + 60) * 1000)
+    );
+    const expiredRes = await app.request(
+      'http://www.hostela.com/api/tenant/auth/session',
+      { headers: { Host: 'www.hostela.com', Cookie: cookie1 } },
+      TEST_ENV
+    );
+    expect(expiredRes.status).toBe(401);
+
+    vi.setSystemTime(
+      new Date(t0.getTime() + (SESSION_IDLE_TIMEOUT_SECONDS + 120) * 1000)
+    );
+    const stillExpiredRes = await app.request(
+      'http://www.hostela.com/api/tenant/auth/session',
+      { headers: { Host: 'www.hostela.com', Cookie: cookie1 } },
+      TEST_ENV
+    );
+    expect(stillExpiredRes.status).toBe(401);
+
+    vi.setSystemTime(new Date(t0.getTime() + 60 * 1000));
+
+    // Fresh login + explicit logout revokes session and clears cookie.
+    const login2 = await app.request(
+      'http://www.hostela.com/api/tenant/auth/student/login',
+      {
+        method: 'POST',
+        headers: { Host: 'www.hostela.com', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: 'STC-969231',
+          password: 'StudentSecret!123',
+        }),
+      },
+      TEST_ENV
+    );
+    const cookie2 = login2.headers.get('set-cookie')!.split(';')[0]!;
+    const body2 = (await login2.json()) as { csrfToken: string };
+
+    const logoutRes = await app.request(
+      'http://www.hostela.com/api/tenant/auth/logout',
+      {
+        method: 'POST',
+        headers: {
+          Host: 'www.hostela.com',
+          Cookie: cookie2,
+          'X-CSRF-Token': body2.csrfToken,
+        },
+      },
+      TEST_ENV
+    );
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.headers.get('set-cookie')).toContain('Max-Age=0');
+
+    const afterLogout = await app.request(
+      'http://www.hostela.com/api/tenant/auth/session',
+      { headers: { Host: 'www.hostela.com', Cookie: cookie2 } },
+      TEST_ENV
+    );
+    expect(afterLogout.status).toBe(401);
+
+    // Revoked session cannot be revived even if clock is earlier than original expiry.
+    vi.setSystemTime(t0);
+    const reviveAfterLogout = await app.request(
+      'http://www.hostela.com/api/tenant/auth/session',
+      { headers: { Host: 'www.hostela.com', Cookie: cookie2 } },
+      TEST_ENV
+    );
+    expect(reviveAfterLogout.status).toBe(401);
   });
 });

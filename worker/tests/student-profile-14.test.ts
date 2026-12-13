@@ -563,25 +563,8 @@ describe('Stage 14 — Student Profile Page & Personal Details Management', () =
     expect(portalJson.documents.map((d) => d.id)).toEqual(['doc-s1']);
     expect(portalJson.accommodation.bedCode).toBe('101-B1');
 
-    // 3. Reject invalid names (< 2 chars / empty)
-    const invalidRes = await fx.workerApp.request(
-      'https://www.hostela.com/api/tenant/student/profile',
-      {
-        method: 'PATCH',
-        headers: {
-          Host: HOSTEL_A.hostname,
-          Cookie: cookie,
-          'X-CSRF-Token': loginJson.csrfToken,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ fullName: '  A  ' }),
-      },
-      TEST_ENV
-    );
-    expect(invalidRes.status).toBe(400);
-
-    // 4 & 5. Update own name (attempting to pass another userId/studentId is ignored; original admission & history stay intact)
-    const updateRes = await fx.workerApp.request(
+    // 3. Direct student API requests cannot change Full Name (403 FORBIDDEN)
+    const blockedRes = await fx.workerApp.request(
       'https://www.hostela.com/api/tenant/student/profile',
       {
         method: 'PATCH',
@@ -599,11 +582,10 @@ describe('Stage 14 — Student Profile Page & Personal Details Management', () =
       },
       TEST_ENV
     );
-    expect(updateRes.status).toBe(200);
-    expect(await updateRes.json()).toEqual({ fullName: 'Aarav K. Sharma' });
+    expect(blockedRes.status).toBe(403);
 
-    // Student 2's profile untouched; Student 1's original admission & history untouched
-    expect(fx.users[0]!.fullName).toBe('Aarav K. Sharma');
+    // Both students, original admission & history remain completely untouched
+    expect(fx.users[0]!.fullName).toBe('Aarav Sharma');
     expect(fx.users[1]!.fullName).toBe('Rohan Verma');
     expect(fx.applications[0]!.fullName).toBe('Aarav Sharma');
     expect(fx.history).toHaveLength(1);

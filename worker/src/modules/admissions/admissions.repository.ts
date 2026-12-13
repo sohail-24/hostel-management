@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import type { HostelDatabase } from '@worker/database/hostel/client';
 import {
   admissionQrTokens,
+  applicationAdvancePayments,
   applicationCorrectionRequests,
   applicationDocuments,
   applicationHistory,
@@ -102,9 +103,25 @@ export interface StudentApplicationRecord {
   readonly deletedAt?: Date | null;
   readonly deletedByUserId?: string | null;
   readonly deletionReason?: string | null;
+  readonly requestedAdvancePaise?: number;
   readonly submittedAt: Date;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+}
+
+export interface ApplicationAdvancePaymentRecord {
+  readonly id: string;
+  readonly applicationId: string;
+  readonly studentId: string | null;
+  readonly amountPaise: number;
+  readonly currency: string;
+  readonly paymentDate: string;
+  readonly paymentMethod: string;
+  readonly referenceNumber: string | null;
+  readonly remarks: string | null;
+  readonly idempotencyKey: string | null;
+  readonly recordedByUserId: string | null;
+  readonly createdAt: Date;
 }
 
 export interface ApplicationDocumentRecord {
@@ -243,6 +260,8 @@ export interface AdmissionsStore {
   updateQrToken(
     id: string,
     patch: Partial<{
+      publicToken: string;
+      tokenHash: string;
       campaignName: string;
       description: string | null;
       startsAt: Date | null;
@@ -252,6 +271,7 @@ export interface AdmissionsStore {
       updatedAt: Date;
     }>
   ): Promise<AdmissionQrTokenRecord>;
+  deleteQrTokenById?(id: string): Promise<boolean>;
   incrementQrSubmission(qrId: string, submittedAt: Date): Promise<void>;
 
   // Applications & Documents & History
@@ -308,9 +328,30 @@ export interface AdmissionsStore {
       deletedAt: Date | null;
       deletedByUserId: string | null;
       deletionReason: string | null;
+      requestedAdvancePaise: number;
       updatedAt: Date;
     }>
   ): Promise<StudentApplicationRecord>;
+  listAdvancePayments?(
+    applicationId: string
+  ): Promise<ApplicationAdvancePaymentRecord[]>;
+  findAdvancePaymentByIdempotencyKey?(
+    applicationId: string,
+    idempotencyKey: string
+  ): Promise<ApplicationAdvancePaymentRecord | null>;
+  createAdvancePayment?(input: {
+    applicationId: string;
+    studentId: string | null;
+    amountPaise: number;
+    currency: string;
+    paymentDate: string;
+    paymentMethod: string;
+    referenceNumber: string | null;
+    remarks: string | null;
+    idempotencyKey: string | null;
+    recordedByUserId: string | null;
+    now: Date;
+  }): Promise<ApplicationAdvancePaymentRecord>;
   softDeleteApplicationSafe?(input: {
     applicationId: string;
     actorUserId: string;
@@ -679,6 +720,8 @@ export class DrizzleAdmissionsRepository implements AdmissionsStore {
   async updateQrToken(
     id: string,
     patch: Partial<{
+      publicToken: string;
+      tokenHash: string;
       campaignName: string;
       description: string | null;
       startsAt: Date | null;
@@ -694,6 +737,19 @@ export class DrizzleAdmissionsRepository implements AdmissionsStore {
       .where(eq(admissionQrTokens.id, id))
       .returning();
     return row!;
+  }
+
+  async deleteQrTokenById(id: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(admissionQrTokens)
+      .where(
+        and(
+          eq(admissionQrTokens.id, id),
+          eq(admissionQrTokens.tokenType, 'CAMPAIGN')
+        )
+      )
+      .returning();
+    return deleted.length > 0;
   }
 
   async incrementQrSubmission(qrId: string, submittedAt: Date): Promise<void> {
@@ -861,6 +917,65 @@ export class DrizzleAdmissionsRepository implements AdmissionsStore {
       .update(studentApplications)
       .set({ ...patch, updatedAt: patch.updatedAt ?? new Date() })
       .where(eq(studentApplications.id, id))
+      .returning();
+    return row!;
+  }
+
+  async listAdvancePayments(
+    applicationId: string
+  ): Promise<ApplicationAdvancePaymentRecord[]> {
+    return this.db
+      .select()
+      .from(applicationAdvancePayments)
+      .where(eq(applicationAdvancePayments.applicationId, applicationId))
+      .orderBy(desc(applicationAdvancePayments.createdAt));
+  }
+
+  async findAdvancePaymentByIdempotencyKey(
+    applicationId: string,
+    idempotencyKey: string
+  ): Promise<ApplicationAdvancePaymentRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(applicationAdvancePayments)
+      .where(
+        and(
+          eq(applicationAdvancePayments.applicationId, applicationId),
+          eq(applicationAdvancePayments.idempotencyKey, idempotencyKey)
+        )
+      )
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  async createAdvancePayment(input: {
+    applicationId: string;
+    studentId: string | null;
+    amountPaise: number;
+    currency: string;
+    paymentDate: string;
+    paymentMethod: string;
+    referenceNumber: string | null;
+    remarks: string | null;
+    idempotencyKey: string | null;
+    recordedByUserId: string | null;
+    now: Date;
+  }): Promise<ApplicationAdvancePaymentRecord> {
+    const [row] = await this.db
+      .insert(applicationAdvancePayments)
+      .values({
+        applicationId: input.applicationId,
+        studentId: input.studentId,
+        amountPaise: input.amountPaise,
+        currency: input.currency,
+        paymentDate: input.paymentDate,
+        paymentMethod: input.paymentMethod,
+        referenceNumber: input.referenceNumber,
+        remarks: input.remarks,
+        idempotencyKey: input.idempotencyKey,
+        recordedByUserId: input.recordedByUserId,
+        createdAt: input.now,
+      })
       .returning();
     return row!;
   }

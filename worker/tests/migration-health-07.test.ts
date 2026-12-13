@@ -103,13 +103,15 @@ describe('Migration 0005, Schema Compatibility & Safe Diagnostics (07)', () => {
       '0007_multi_bed_and_direct_fee_assignment',
       '0008_hostel_finance_business_management',
       '0009_expense_categories_and_recurring_confirmations',
+      '0010_admission_advance_payments',
+      '0011_student_cash_payment_requests',
     ]);
   });
 
   it('3 & 5. Reports CONNECTED + COMPATIBLE when all migrations and hashes match, and flags hash inconsistency', async () => {
     const allMigs = await getHostelMigrationHashes();
     expect(LATEST_HOSTEL_MIGRATION_TAG).toBe(
-      '0009_expense_categories_and_recurring_confirmations'
+      '0011_student_cash_payment_requests'
     );
 
     const okSvc = new DatabaseHealthService({
@@ -266,6 +268,8 @@ describe('Migration 0005, Schema Compatibility & Safe Diagnostics (07)', () => {
       '0007_multi_bed_and_direct_fee_assignment',
       '0008_hostel_finance_business_management',
       '0009_expense_categories_and_recurring_confirmations',
+      '0010_admission_advance_payments',
+      '0011_student_cash_payment_requests',
     ]);
     expect(
       (updatedPatch as unknown as { databaseHealthPatch: { configStatus: string } })

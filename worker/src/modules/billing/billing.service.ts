@@ -159,6 +159,119 @@ export class HostelBillingService {
     return this.store.listBuildings();
   }
 
+  async getAccommodationsOverview(): Promise<{
+    buildings: BuildingRecord[];
+    rooms: RoomRecord[];
+    beds: BedRecord[];
+    summary: {
+      totalBuildings: number;
+      activeBuildings: number;
+      totalRooms: number;
+      availableRooms: number;
+      reservedRooms: number;
+      occupiedRooms: number;
+      maintenanceRooms: number;
+      totalBeds: number;
+      vacantBeds: number;
+      reservedBeds: number;
+      occupiedBeds: number;
+      maintenanceBeds: number;
+      occupancyPct: number;
+      unassignedRoomsCount: number;
+    };
+  }> {
+    const now = new Date();
+    const [buildings, rooms, beds, activeReservations] = await Promise.all([
+      this.store.listBuildings(),
+      this.store.listRooms(),
+      this.store.listBeds(),
+      this.store.listActiveBedReservations
+        ? this.store.listActiveBedReservations(now)
+        : Promise.resolve([]),
+    ]);
+
+    const activeReservedBedIds = new Set(
+      activeReservations
+        .filter((r) => r.status === 'ACTIVE' && r.expiresAt > now)
+        .map((r) => r.bedId)
+    );
+
+    const activeBuildingsList = buildings.filter((b) => b.isActive);
+    const activeBuildingIds = new Set(activeBuildingsList.map((b) => b.id));
+    const activeRooms = rooms.filter(
+      (r) =>
+        r.buildingId !== null &&
+        activeBuildingIds.has(r.buildingId) &&
+        r.status !== 'INACTIVE'
+    );
+    const activeRoomIds = new Set(activeRooms.map((r) => r.id));
+    const activeBeds = beds.filter((b) => activeRoomIds.has(b.roomId));
+
+    const bedsByRoomId = new Map<string, BedRecord[]>();
+    for (const bed of activeBeds) {
+      const list = bedsByRoomId.get(bed.roomId) ?? [];
+      list.push(bed);
+      bedsByRoomId.set(bed.roomId, list);
+    }
+
+    const isReservedBed = (bed: BedRecord) =>
+      bed.status !== 'OCCUPIED' &&
+      bed.status !== 'MAINTENANCE' &&
+      (bed.status === 'RESERVED' || activeReservedBedIds.has(bed.id));
+
+    const occupiedBeds = activeBeds.filter(
+      (b) => b.status === 'OCCUPIED'
+    ).length;
+    const maintenanceBeds = activeBeds.filter(
+      (b) => b.status === 'MAINTENANCE'
+    ).length;
+    const reservedBeds = activeBeds.filter(isReservedBed).length;
+    const vacantBeds = activeBeds.filter(
+      (b) =>
+        b.status === 'VACANT' &&
+        b.assignedStudentId === null &&
+        !activeReservedBedIds.has(b.id)
+    ).length;
+    const totalBeds = activeBeds.length;
+    const occupancyPct =
+      totalBeds > 0 ? Math.round((occupiedBeds / totalBeds) * 100) : 0;
+
+    const availableRooms = activeRooms.filter(
+      (r) => r.status === 'AVAILABLE'
+    ).length;
+    const maintenanceRooms = activeRooms.filter(
+      (r) => r.status === 'MAINTENANCE'
+    ).length;
+    const reservedRooms = activeRooms.filter((r) =>
+      (bedsByRoomId.get(r.id) ?? []).some(isReservedBed)
+    ).length;
+    const occupiedRooms = activeRooms.filter((r) =>
+      (bedsByRoomId.get(r.id) ?? []).some((b) => b.status === 'OCCUPIED')
+    ).length;
+
+    return {
+      buildings,
+      rooms,
+      beds,
+      summary: {
+        totalBuildings: buildings.length,
+        activeBuildings: activeBuildingsList.length,
+        totalRooms: activeRooms.length,
+        availableRooms,
+        reservedRooms,
+        occupiedRooms,
+        maintenanceRooms,
+        totalBeds,
+        vacantBeds,
+        reservedBeds,
+        occupiedBeds,
+        maintenanceBeds,
+        occupancyPct,
+        unassignedRoomsCount: rooms.filter((r) => r.buildingId === null).length,
+      },
+    };
+  }
+
   async createBuilding(input: {
     actorUserId: string;
     code: string;
@@ -3562,12 +3675,39 @@ export class HostelBillingService {
       throw new AppError('NOT_FOUND', 'Student profile not found.', 404);
     }
 
-    const [assignments, overrides, invoices, payments] = await Promise.all([
+    const [
+      assignments,
+      overrides,
+      invoices,
+      payments,
+      paymentAttempts,
+      cashRequests,
+    ] = await Promise.all([
       this.store.listAssignments(student.studentId),
       this.store.listOverrides(student.studentId),
       this.store.listInvoices(student.studentId),
       this.store.listPayments(student.studentId),
+      this.store.listPaymentAttempts(student.studentId),
+      this.store.listCashPaymentRequests
+        ? this.store.listCashPaymentRequests(student.studentId)
+        : Promise.resolve([]),
     ]);
+
+    const nonWaived = invoices.filter((i) => i.status !== 'WAIVED');
+    const totalOutstandingPaise = nonWaived.reduce(
+      (sum, inv) => sum + Math.max(0, inv.amountDuePaise - inv.amountPaidPaise),
+      0
+    );
+    const totalPaidPaise = payments
+      .filter((p) => p.status === 'CAPTURED')
+      .reduce((sum, p) => sum + p.amountPaise, 0);
+    const pendingRequestsCount = cashRequests.filter(
+      (r) => r.status === 'PENDING_VERIFICATION'
+    ).length;
+    const unpaidSorted = nonWaived
+      .filter((inv) => inv.amountDuePaise - inv.amountPaidPaise > 0)
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    const nextDueDate = unpaidSorted[0]?.dueDate ?? null;
 
     return {
       student,
@@ -3575,7 +3715,237 @@ export class HostelBillingService {
       activeOverride: overrides.find((o) => o.isActive) ?? null,
       invoices,
       payments,
+      paymentAttempts,
+      cashRequests,
+      summary: {
+        totalOutstandingPaise,
+        totalPaidPaise,
+        pendingRequestsCount,
+        nextDueDate,
+      },
     };
+  }
+
+  async submitStudentCashPaymentRequest(input: {
+    userId: string;
+    feeRecordId: string;
+    amountPaise: number;
+    paymentDate: string;
+    notes?: string | null;
+    idempotencyKey?: string | null;
+    requestId?: string | null;
+  }) {
+    const student = await this.store.findStudentByUserId(input.userId);
+    if (!student) {
+      throw new AppError('NOT_FOUND', 'Student profile not found.', 404);
+    }
+
+    if (!Number.isInteger(input.amountPaise) || input.amountPaise <= 0) {
+      throw new AppError(
+        'INVALID_AMOUNT',
+        'Cash payment amount must be greater than zero.',
+        400
+      );
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.paymentDate.trim())) {
+      throw new AppError(
+        'INVALID_DATE',
+        'Payment date must be in YYYY-MM-DD format.',
+        400
+      );
+    }
+
+    if (
+      input.idempotencyKey &&
+      this.store.findCashPaymentRequestByIdempotencyKey
+    ) {
+      const existing = await this.store.findCashPaymentRequestByIdempotencyKey(
+        student.studentId,
+        input.idempotencyKey
+      );
+      if (existing) {
+        return existing;
+      }
+    }
+
+    const invoices = await this.store.listInvoices(student.studentId);
+    const invoice = invoices.find((i) => i.id === input.feeRecordId);
+    if (!invoice || invoice.studentId !== student.studentId) {
+      throw new AppError('NOT_FOUND', 'Invoice not found.', 404);
+    }
+    if (invoice.status === 'WAIVED') {
+      throw new AppError(
+        'INVOICE_WAIVED',
+        'Cannot submit payment for a waived invoice.',
+        409
+      );
+    }
+    const outstanding = Math.max(
+      0,
+      invoice.amountDuePaise - invoice.amountPaidPaise
+    );
+    if (outstanding <= 0) {
+      throw new AppError(
+        'INVOICE_ALREADY_PAID',
+        'This invoice is already paid in full.',
+        409
+      );
+    }
+    if (input.amountPaise > outstanding) {
+      throw new AppError(
+        'PAYMENT_EXCEEDS_BALANCE',
+        'Cash request amount exceeds the remaining invoice balance.',
+        400
+      );
+    }
+
+    const existingRequests = this.store.listCashPaymentRequests
+      ? await this.store.listCashPaymentRequests(student.studentId)
+      : [];
+    const duplicatePending = existingRequests.some(
+      (r) =>
+        r.feeRecordId === invoice.id && r.status === 'PENDING_VERIFICATION'
+    );
+    if (duplicatePending) {
+      throw new AppError(
+        'DUPLICATE_CASH_REQUEST',
+        'A cash payment request for this invoice is already pending Hostel Admin verification.',
+        409
+      );
+    }
+
+    if (!this.store.createCashPaymentRequest) {
+      throw new AppError(
+        'NOT_SUPPORTED',
+        'Cash payment requests are not supported on this store.',
+        501
+      );
+    }
+
+    const now = new Date();
+    const created = await this.store.createCashPaymentRequest({
+      feeRecordId: invoice.id,
+      studentId: student.studentId,
+      amountPaise: input.amountPaise,
+      currency: invoice.currency,
+      paymentDate: input.paymentDate.trim(),
+      notes: input.notes?.trim() || null,
+      idempotencyKey: input.idempotencyKey?.trim() || null,
+      now,
+    });
+
+    await this.store.recordAudit({
+      actorUserId: input.userId,
+      action: 'STUDENT_CASH_PAYMENT_REQUEST_SUBMITTED',
+      entityType: 'student_cash_payment_requests',
+      entityId: created.id,
+      newValueJson: {
+        feeRecordId: invoice.id,
+        studentId: student.studentId,
+        amountPaise: created.amountPaise,
+        paymentDate: created.paymentDate,
+        status: created.status,
+      },
+      requestId: input.requestId ?? null,
+    });
+
+    return created;
+  }
+
+  async listAdminCashPaymentRequests(statusFilter?: string) {
+    const [requests, students, invoices] = await Promise.all([
+      this.store.listCashPaymentRequests
+        ? this.store.listCashPaymentRequests()
+        : Promise.resolve([]),
+      this.store.listStudents(),
+      this.store.listInvoices(),
+    ]);
+
+    const studentById = new Map(students.map((s) => [s.studentId, s]));
+    const invoiceById = new Map(invoices.map((i) => [i.id, i]));
+
+    const filtered = statusFilter
+      ? requests.filter((r) => r.status === statusFilter)
+      : requests;
+
+    return filtered.map((req) => {
+      const stu = studentById.get(req.studentId);
+      const inv = invoiceById.get(req.feeRecordId);
+      return {
+        ...req,
+        studentName: stu?.fullName ?? 'Student',
+        studentCode: stu?.studentCode ?? '',
+        invoiceNumber: inv?.invoiceNumber ?? inv?.billingPeriodLabel ?? req.feeRecordId,
+        billingPeriodLabel: inv?.billingPeriodLabel ?? '',
+        invoiceOutstandingPaise: inv
+          ? Math.max(0, inv.amountDuePaise - inv.amountPaidPaise)
+          : 0,
+      };
+    });
+  }
+
+  async reviewStudentCashPaymentRequest(input: {
+    actorUserId: string;
+    requestId: string;
+    decision: 'APPROVE' | 'REJECT';
+    rejectionReason?: string | null;
+    resultingPaymentId?: string | null;
+    requestIdHeader?: string | null;
+  }) {
+    if (
+      !this.store.findCashPaymentRequestById ||
+      !this.store.updateCashPaymentRequestReview
+    ) {
+      throw new AppError(
+        'NOT_SUPPORTED',
+        'Cash payment request review is not supported on this store.',
+        501
+      );
+    }
+
+    const req = await this.store.findCashPaymentRequestById(input.requestId);
+    if (!req) {
+      throw new AppError('NOT_FOUND', 'Cash payment request not found.', 404);
+    }
+    if (req.status !== 'PENDING_VERIFICATION') {
+      throw new AppError(
+        'ALREADY_REVIEWED',
+        `This cash payment request has already been ${req.status.toLowerCase()}.`,
+        409
+      );
+    }
+
+    const now = new Date();
+    const updated = await this.store.updateCashPaymentRequestReview({
+      requestId: req.id,
+      status: input.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+      reviewedByUserId: input.actorUserId,
+      rejectionReason:
+        input.decision === 'REJECT'
+          ? input.rejectionReason?.trim() || 'Rejected by Hostel Admin.'
+          : null,
+      resultingPaymentId:
+        input.decision === 'APPROVE' ? input.resultingPaymentId ?? null : null,
+      now,
+    });
+
+    await this.store.recordAudit({
+      actorUserId: input.actorUserId,
+      action:
+        input.decision === 'APPROVE'
+          ? 'STUDENT_CASH_PAYMENT_REQUEST_APPROVED'
+          : 'STUDENT_CASH_PAYMENT_REQUEST_REJECTED',
+      entityType: 'student_cash_payment_requests',
+      entityId: updated.id,
+      newValueJson: {
+        status: updated.status,
+        resultingPaymentId: updated.resultingPaymentId,
+        rejectionReason: updated.rejectionReason,
+      },
+      requestId: input.requestIdHeader ?? null,
+    });
+
+    return updated;
   }
 
   /**

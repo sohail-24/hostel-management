@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { PortalShell } from '@/components/layout/portal-shell';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { AuthenticatedSessionInfo } from '@/lib/auth-api';
+import { NotFoundPage } from '@/features/entry/not-found-page';
+import { AdminLayout } from './components/admin-layout';
 import {
   createHostelBillingApi,
+  type AccommodationSummaryDto,
   type BedDto,
   type BillingAdjustmentDto,
   type BuildingDto,
@@ -31,7 +33,7 @@ import {
   createHostelAdminSubscriptionApi,
   type TenantSubscriptionOverviewDto,
 } from '@/lib/subscription-api';
-import { getPortalConfig } from '@/lib/portals';
+import { getPortalConfig, resolvePortalPaths } from '@/lib/portals';
 import { AccommodationsPricingPanel } from './accommodations-pricing-panel';
 import { AdmissionsQrPanel } from './admissions-qr-panel';
 import { BedAllocationPanel } from './bed-allocation-panel';
@@ -47,6 +49,46 @@ interface PortalPageProps {
   isLoggingOut: boolean;
 }
 
+const ADMIN_PATH_ALIASES: Record<string, string> = {
+  dashboard: 'overview',
+  finance: 'fees',
+};
+
+export function resolveAdminModuleFromPath(
+  pathname: string,
+  workspaceBasePath: string,
+  validModuleIds: readonly string[]
+): string | null {
+  const normalizedBase = workspaceBasePath.replace(/\/+$/, '');
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+  if (normalizedPath === normalizedBase) {
+    return validModuleIds[0] ?? 'overview';
+  }
+  if (!normalizedPath.startsWith(`${normalizedBase}/`)) {
+    return validModuleIds[0] ?? 'overview';
+  }
+  const suffix = normalizedPath.slice(normalizedBase.length + 1);
+  const segment = (suffix.split('/')[0] ?? '').toLowerCase();
+  if (!segment) {
+    return validModuleIds[0] ?? 'overview';
+  }
+  const mapped = ADMIN_PATH_ALIASES[segment] ?? segment;
+  if (validModuleIds.includes(mapped)) {
+    return mapped;
+  }
+  return null;
+}
+
+export function buildAdminModulePath(
+  workspaceBasePath: string,
+  moduleId: string
+): string {
+  const normalizedBase = workspaceBasePath.replace(/\/+$/, '');
+  if (moduleId === 'overview') return normalizedBase;
+  if (moduleId === 'fees') return `${normalizedBase}/finance`;
+  return `${normalizedBase}/${encodeURIComponent(moduleId)}`;
+}
+
 /**
  * Hostel Admin Portal protected workspace (/admin or /hostel/:hostelSlug/admin).
  * Accessible only with a verified HOSTEL_ADMIN tenant-bound session.
@@ -58,6 +100,13 @@ export function AdminPortalPage({
 }: PortalPageProps) {
   const portal = getPortalConfig('hostel-admin');
   const { hostelSlug } = useParams<{ hostelSlug?: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const workspaceBasePath = useMemo(
+    () => resolvePortalPaths('hostel-admin', hostelSlug).workspacePath,
+    [hostelSlug]
+  );
 
   const api = useMemo(
     () => createHostelBillingApi(hostelSlug, session.csrfToken),
@@ -72,8 +121,24 @@ export function AdminPortalPage({
     [hostelSlug, session.csrfToken]
   );
 
-  const [activeModuleId, setActiveModuleId] = useState(
-    portal.plannedModules[0].id
+  const validModuleIds = useMemo(
+    () => portal.plannedModules.map((m) => m.id),
+    [portal.plannedModules]
+  );
+  const resolvedModuleId = resolveAdminModuleFromPath(
+    location.pathname,
+    workspaceBasePath,
+    validModuleIds
+  );
+  const activeModuleId = resolvedModuleId ?? (validModuleIds[0] ?? 'overview');
+  const setActiveModuleId = useCallback(
+    (moduleId: string) => {
+      const targetPath = buildAdminModulePath(workspaceBasePath, moduleId);
+      if (location.pathname !== targetPath) {
+        navigate(targetPath);
+      }
+    },
+    [location.pathname, navigate, workspaceBasePath]
   );
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -83,6 +148,8 @@ export function AdminPortalPage({
   const [buildings, setBuildings] = useState<BuildingDto[]>([]);
   const [rooms, setRooms] = useState<RoomDto[]>([]);
   const [beds, setBeds] = useState<BedDto[]>([]);
+  const [accommodationSummary, setAccommodationSummary] =
+    useState<AccommodationSummaryDto | null>(null);
   const [students, setStudents] = useState<StudentDto[]>([]);
   const [assignments, setAssignments] = useState<FeeAssignmentDto[]>([]);
   const [overrides, setOverrides] = useState<FeeOverrideDto[]>([]);
@@ -139,6 +206,7 @@ export function AdminPortalPage({
         setBuildings(accRes.value.buildings);
         setRooms(accRes.value.rooms);
         setBeds(accRes.value.beds);
+        setAccommodationSummary(accRes.value.summary ?? null);
       } else {
         errors.push(accRes.reason instanceof Error ? accRes.reason.message : 'Failed to load accommodations.');
       }
@@ -208,12 +276,19 @@ export function AdminPortalPage({
     setSuccessMessage(msg);
   };
 
+  const unreadAlertsCount = adminAlerts.filter((a) => !a.isRead).length;
+
+  if (resolvedModuleId === null) {
+    return <NotFoundPage />;
+  }
+
   return (
-    <PortalShell
+    <AdminLayout
       portal={portal}
       activeModuleId={activeModuleId}
       onSelectModule={setActiveModuleId}
       session={session}
+      unreadAlertsCount={unreadAlertsCount}
       onLogout={onLogout}
       isLoggingOut={isLoggingOut}
     >
@@ -239,6 +314,15 @@ export function AdminPortalPage({
         {activeModuleId === 'overview' ? (
           <OverviewReportsPanel
             overview={overview}
+            adminName={session.user.fullName}
+            hostelName={session.tenant?.displayName}
+            buildings={buildings}
+            rooms={rooms}
+            beds={beds}
+            payments={payments}
+            auditLogs={auditLogs}
+            adminAlerts={adminAlerts}
+            reservations={reservations}
             isLoading={isLoading}
             onRefresh={() => void loadWorkspaceData()}
             onNavigateModule={setActiveModuleId}
@@ -251,6 +335,7 @@ export function AdminPortalPage({
             buildings={buildings}
             rooms={rooms}
             beds={beds}
+            accommodationSummary={accommodationSummary}
             feePlans={feePlans}
             pricingRules={pricingRules}
             students={students}
@@ -342,6 +427,6 @@ export function AdminPortalPage({
           />
         ) : null}
       </div>
-    </PortalShell>
+    </AdminLayout>
   );
 }

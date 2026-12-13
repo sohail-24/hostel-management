@@ -9,6 +9,7 @@ import {
   applyNoStoreHeaders,
   assertSameOriginIfPresent,
   clearSessionCookie,
+  getTenantCookiePath,
   readSessionCookie,
   TENANT_SESSION_COOKIE,
   writeSessionCookie,
@@ -27,15 +28,6 @@ import {
   registerTenantBillingRoutes,
   type TenantBillingServiceRunner,
 } from './tenant-billing';
-
-const TENANT_COOKIE_PATH = '/api/tenant';
-
-function getTenantCookiePath(tenantContext: TenantContext): string {
-  if (tenantContext.resolutionMode === 'DEV_SLUG') {
-    return `/api/dev/hostels/${tenantContext.tenantSlug}`;
-  }
-  return TENANT_COOKIE_PATH;
-}
 
 function getTenantOriginHost(tenantContext: TenantContext): string {
   return tenantContext.originHost ?? tenantContext.canonicalDomain;
@@ -209,9 +201,20 @@ export function createTenantRoutes(
       throw new UnauthenticatedError();
     }
 
-    const { session, csrfToken } = await runWithTenantAuth(c, (service) =>
-      service.verifySession({ tenantContext, rawSessionToken: rawToken })
-    );
+    const { session, csrfToken, renewedMaxAgeSeconds } =
+      await runWithTenantAuth(c, (service) =>
+        service.verifySession({ tenantContext, rawSessionToken: rawToken })
+      );
+
+    if (renewedMaxAgeSeconds) {
+      writeSessionCookie(
+        c,
+        TENANT_SESSION_COOKIE,
+        getTenantCookiePath(tenantContext),
+        rawToken,
+        renewedMaxAgeSeconds
+      );
+    }
 
     return c.json({
       authenticated: true,

@@ -30,6 +30,23 @@ export type NotificationEventType =
   | 'PAYMENT_FAILED'
   | 'REFUND_OR_CREDIT';
 
+export interface AccommodationSummaryDto {
+  totalBuildings: number;
+  activeBuildings: number;
+  totalRooms: number;
+  availableRooms: number;
+  reservedRooms: number;
+  occupiedRooms: number;
+  maintenanceRooms: number;
+  totalBeds: number;
+  vacantBeds: number;
+  reservedBeds: number;
+  occupiedBeds: number;
+  maintenanceBeds: number;
+  occupancyPct: number;
+  unassignedRoomsCount: number;
+}
+
 export interface BuildingDto {
   id: string;
   code: string;
@@ -725,8 +742,11 @@ export interface FinanceOverviewDto {
     monthlyTrends: Array<{
       month: string;
       capturedIncomePaise: number;
-      incurredExpensesPaise: number;
-      paidExpensesPaise: number;
+      invoicedIncomePaise?: number;
+      expensesIncurredPaise?: number;
+      expensesPaidPaise?: number;
+      incurredExpensesPaise?: number;
+      paidExpensesPaise?: number;
     }>;
   };
   studentIncome: Array<{
@@ -840,6 +860,7 @@ export function createHostelBillingApi(hostelSlug?: string, csrfToken?: string) 
         buildings: BuildingDto[];
         rooms: RoomDto[];
         beds: BedDto[];
+        summary?: AccommodationSummaryDto;
       }>(`${prefix}/admin/accommodations`),
 
     createBuilding: (body: {
@@ -1630,6 +1651,44 @@ export function createHostelBillingApi(hostelSlug?: string, csrfToken?: string) 
       requestJson<{ expense: HostelExpenseDto }>(
         `${prefix}/admin/finance/recurring-schedules/${encodeURIComponent(scheduleId)}/generate`,
         { method: 'POST', csrfToken, body: { overrideAmountPaise } }
+      ),
+
+    listCashPaymentRequests: (status?: string) =>
+      requestJson<{
+        requests: Array<{
+          id: string;
+          feeRecordId: string;
+          studentId: string;
+          studentName: string;
+          studentCode: string;
+          invoiceNumber: string;
+          billingPeriodLabel: string;
+          invoiceOutstandingPaise: number;
+          amountPaise: number;
+          currency: string;
+          paymentDate: string;
+          notes: string | null;
+          status: 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
+          rejectionReason: string | null;
+          createdAt: string;
+        }>;
+      }>(
+        `${prefix}/admin/payments/cash-requests${
+          status ? `?status=${encodeURIComponent(status)}` : ''
+        }`
+      ),
+
+    reviewCashPaymentRequest: (
+      requestId: string,
+      body: {
+        decision: 'APPROVE' | 'REJECT';
+        rejectionReason?: string | null;
+        accountId?: string | null;
+      }
+    ) =>
+      requestJson<{ request: unknown; payment: unknown }>(
+        `${prefix}/admin/payments/cash-requests/${encodeURIComponent(requestId)}/review`,
+        { method: 'POST', csrfToken, body }
       ),
   };
 }

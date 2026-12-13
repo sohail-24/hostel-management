@@ -7,8 +7,9 @@ import { constantTimeEqualStrings } from './password';
 
 export const PLATFORM_SESSION_COOKIE = 'hm_platform_session';
 export const TENANT_SESSION_COOKIE = 'hm_tenant_session';
-export const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours absolute maximum
-export const SESSION_IDLE_TIMEOUT_SECONDS = 60 * 60 * 2; // 2 hours idle timeout
+export const SESSION_IDLE_TIMEOUT_SECONDS = 60 * 60 * 24 * 7; // 7 days idle timeout
+export const SESSION_ABSOLUTE_MAX_SECONDS = 60 * 60 * 24 * 30; // 30 days absolute maximum
+export const SESSION_TTL_SECONDS = SESSION_ABSOLUTE_MAX_SECONDS;
 export const SESSION_TOUCH_INTERVAL_SECONDS = 60 * 5; // throttle last_seen_at writes to every 5m
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -76,18 +77,29 @@ export function readSessionCookie(
   return getCookie(c, cookieName);
 }
 
+export function getTenantCookiePath(tenantContext: {
+  resolutionMode?: 'DOMAIN' | 'DEV_SLUG';
+  tenantSlug: string;
+}): string {
+  if (tenantContext.resolutionMode === 'DEV_SLUG') {
+    return `/api/dev/hostels/${tenantContext.tenantSlug}`;
+  }
+  return '/api/tenant';
+}
+
 export function writeSessionCookie(
   c: Context<AppEnv>,
   cookieName: string,
   cookiePath: string,
-  rawToken: string
+  rawToken: string,
+  maxAgeSeconds: number = SESSION_IDLE_TIMEOUT_SECONDS
 ): void {
   setCookie(c, cookieName, rawToken, {
     path: cookiePath,
     httpOnly: true,
     sameSite: 'Lax',
     secure: shouldUseSecureCookie(c),
-    maxAge: SESSION_TTL_SECONDS,
+    maxAge: maxAgeSeconds,
   });
 }
 

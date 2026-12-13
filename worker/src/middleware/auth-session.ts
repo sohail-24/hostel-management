@@ -3,9 +3,11 @@ import type { SuperMasterAuthService } from '@worker/modules/auth/super-master-a
 import type { TenantAuthService } from '@worker/modules/auth/tenant-auth.service';
 import {
   assertCsrfToken,
+  getTenantCookiePath,
   PLATFORM_SESSION_COOKIE,
   readSessionCookie,
   TENANT_SESSION_COOKIE,
+  writeSessionCookie,
 } from '@worker/security/session';
 import type { AppEnv } from '@worker/types/context';
 import { ForbiddenRoleError, UnauthenticatedError } from '@worker/types/errors';
@@ -82,9 +84,21 @@ export function createRequireTenantSession(
       throw new UnauthenticatedError();
     }
 
-    const { session } = await runWithTenantAuth(c, (service) =>
-      service.verifySession({ tenantContext, rawSessionToken: rawToken })
+    const { session, renewedMaxAgeSeconds } = await runWithTenantAuth(
+      c,
+      (service) =>
+        service.verifySession({ tenantContext, rawSessionToken: rawToken })
     );
+
+    if (renewedMaxAgeSeconds) {
+      writeSessionCookie(
+        c,
+        TENANT_SESSION_COOKIE,
+        getTenantCookiePath(tenantContext),
+        rawToken,
+        renewedMaxAgeSeconds
+      );
+    }
 
     if (allowedRoles && !allowedRoles.includes(session.role)) {
       throw new ForbiddenRoleError();

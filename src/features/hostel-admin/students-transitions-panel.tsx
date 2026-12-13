@@ -7,22 +7,27 @@ import {
   type FormEvent,
 } from 'react';
 import {
+  AlertCircle,
   ArrowRightLeft,
+  BedDouble,
   Building2,
   Calculator,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  CreditCard,
+  DoorOpen,
   Eye,
-  RefreshCw,
+  LogOut,
   Search,
   UserPlus,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { DashboardStatCard } from './components/dashboard-cards';
 import {
   formatPaise,
   rupeesInputToPaise,
@@ -54,6 +59,7 @@ interface StudentsTransitionsPanelProps {
   onChanged: () => Promise<void>;
   onError: (msg: string) => void;
   onSuccess: (msg: string) => void;
+  initialDashboard?: StudentManagementDashboardDto | null;
 }
 
 type DashboardTab = 'directory' | 'occupancy' | 'fees' | 'transitions';
@@ -114,13 +120,14 @@ export function StudentsTransitionsPanel({
   onChanged,
   onError,
   onSuccess,
+  initialDashboard = null,
 }: StudentsTransitionsPanelProps) {
   const [activeTab, setActiveTab] = useState<DashboardTab>('directory');
   const [busy, setBusy] = useState(false);
 
   // Live Dashboard Read Model
   const [dashboard, setDashboard] =
-    useState<StudentManagementDashboardDto | null>(null);
+    useState<StudentManagementDashboardDto | null>(initialDashboard);
   const [dashLoading, setDashLoading] = useState(true);
   const [dashError, setDashError] = useState<string | null>(null);
   const dashSeqRef = useRef(0);
@@ -472,47 +479,28 @@ export function StudentsTransitionsPanel({
   const summary = dashboard?.summary;
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">
-            Student Management &amp; Pro-Rata
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Live student directory, payment monitoring, room occupancy, fee
-            overrides, and accommodation transitions.
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={dashLoading || busy}
-          onClick={() => void Promise.all([loadDashboard(), onChanged()])}
-          className="self-start sm:self-auto"
-        >
-          <RefreshCw
-            className={`mr-1.5 h-3.5 w-3.5 ${dashLoading ? 'animate-spin' : ''}`}
-          />
-          Refresh Live Data
-        </Button>
-      </div>
-
+    <div className="space-y-5 min-w-0">
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-100/70 p-1">
+      <div
+        role="tablist"
+        aria-label="Students management sections"
+        className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap"
+      >
         {(
           [
-            { id: 'directory', label: 'Overview & Directory', icon: Users },
+            {
+              id: 'directory',
+              label: 'Overview & Directory',
+              icon: Users,
+              iconColor: 'text-blue-600',
+              activeBg: 'border-blue-600 bg-blue-600 text-white shadow-sm',
+            },
             {
               id: 'occupancy',
               label: 'Accommodation Occupancy',
               icon: Building2,
-            },
-            { id: 'fees', label: 'Fee Management', icon: CreditCard },
-            {
-              id: 'transitions',
-              label: 'Transitions & Pro-Rata',
-              icon: ArrowRightLeft,
+              iconColor: 'text-purple-600',
+              activeBg: 'border-purple-600 bg-purple-600 text-white shadow-sm',
             },
           ] as const
         ).map((tab) => {
@@ -522,22 +510,27 @@ export function StudentsTransitionsPanel({
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={active}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[44px] items-center justify-center sm:justify-start gap-2 rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
                 active
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? tab.activeBg
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-xs'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
-              {tab.label}
+              <Icon
+                className={`h-4 w-4 shrink-0 ${active ? 'text-white' : tab.iconColor}`}
+                aria-hidden="true"
+              />
+              <span className="truncate">{tab.label}</span>
             </button>
           );
         })}
       </div>
 
       {dashError && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
           <span>{dashError}</span>
           <Button
             size="sm"
@@ -553,70 +546,69 @@ export function StudentsTransitionsPanel({
       {activeTab === 'directory' && (
         <div className="space-y-5">
           {/* 7 Summary Cards */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-            <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
-              <p className="text-[11px] font-medium text-slate-500">
-                Total Students
-              </p>
-              <p className="mt-1 text-lg font-bold text-slate-900">
-                {summary ? summary.totalStudents : '—'}
-              </p>
-            </div>
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 shadow-xs">
-              <p className="text-[11px] font-medium text-emerald-700">
-                Active Residents
-              </p>
-              <p className="mt-1 text-lg font-bold text-emerald-900">
-                {summary ? summary.activeResidents : '—'}
-              </p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
-              <p className="text-[11px] font-medium text-slate-500">
-                Checked-Out
-              </p>
-              <p className="mt-1 text-lg font-bold text-slate-700">
-                {summary ? summary.checkedOutStudents : '—'}
-              </p>
-            </div>
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 shadow-xs">
-              <p className="text-[11px] font-medium text-indigo-700">
-                Occupied Beds
-              </p>
-              <p className="mt-1 text-lg font-bold text-indigo-900">
-                {summary ? summary.totalOccupiedBeds : '—'}
-              </p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
-              <p className="text-[11px] font-medium text-slate-500">
-                Vacant Beds
-              </p>
-              <p className="mt-1 text-lg font-bold text-slate-900">
-                {summary ? summary.totalVacantBeds : '—'}
-              </p>
-            </div>
-            <div className="rounded-xl border border-emerald-200 bg-white p-3 shadow-xs">
-              <p className="text-[11px] font-medium text-slate-500">
-                Payments Received
-              </p>
-              <p className="mt-1 text-lg font-bold text-emerald-700">
-                {summary ? formatPaise(summary.paymentsReceivedPaise) : '—'}
-              </p>
-            </div>
-            <div className="col-span-2 rounded-xl border border-rose-200 bg-white p-3 shadow-xs sm:col-span-1">
-              <p className="text-[11px] font-medium text-slate-500">
-                Outstanding
-              </p>
-              <p className="mt-1 text-lg font-bold text-rose-700">
-                {summary ? formatPaise(summary.outstandingAmountPaise) : '—'}
-              </p>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-4">
+            <DashboardStatCard
+              title="Total Students"
+              value={summary ? summary.totalStudents : '—'}
+              helperText="All registered"
+              icon={Users}
+              tone="blue"
+            />
+            <DashboardStatCard
+              title="Active Residents"
+              value={summary ? summary.activeResidents : '—'}
+              helperText="Currently residing"
+              icon={CheckCircle2}
+              tone="emerald"
+            />
+            <DashboardStatCard
+              title="Checked-Out"
+              value={summary ? summary.checkedOutStudents : '—'}
+              helperText="Completed stay"
+              icon={LogOut}
+              tone="amber"
+            />
+            <DashboardStatCard
+              title="Occupied Beds"
+              value={summary ? summary.totalOccupiedBeds : '—'}
+              helperText="Assigned beds"
+              icon={BedDouble}
+              tone="purple"
+            />
+            <DashboardStatCard
+              title="Vacant Beds"
+              value={summary ? summary.totalVacantBeds : '—'}
+              helperText="Available beds"
+              icon={DoorOpen}
+              tone="cyan"
+            />
+            <DashboardStatCard
+              title="Payments Received"
+              value={summary ? formatPaise(summary.paymentsReceivedPaise) : '—'}
+              helperText="Captured total"
+              icon={Wallet}
+              tone="emerald"
+              valueClassName="whitespace-nowrap"
+            />
+            <div className="col-span-2 sm:col-span-1">
+              <DashboardStatCard
+                title="Outstanding"
+                value={
+                  summary ? formatPaise(summary.outstandingAmountPaise) : '—'
+                }
+                helperText="Pending dues"
+                icon={AlertCircle}
+                tone="rose"
+                valueClassName="whitespace-nowrap"
+              />
             </div>
           </div>
 
           {/* Search, Filter & Sort Controls */}
-          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs space-y-4">
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               <div className="relative lg:col-span-2">
-                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                 <input
                   value={searchQuery}
                   onChange={(e) => {
@@ -624,7 +616,7 @@ export function StudentsTransitionsPanel({
                     setPage(1);
                   }}
                   placeholder="Search name, student code, mobile, or email..."
-                  className="h-9 w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 text-xs"
+                  className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-xs sm:text-sm focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
@@ -636,7 +628,7 @@ export function StudentsTransitionsPanel({
                   setFilterRoomId('');
                   setPage(1);
                 }}
-                className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs"
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
               >
                 <option value="">All Buildings</option>
                 {(dashboard?.buildingOccupancy ?? []).map((b) => (
@@ -653,7 +645,7 @@ export function StudentsTransitionsPanel({
                   setFilterRoomId('');
                   setPage(1);
                 }}
-                className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs"
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
               >
                 <option value="">All Floors</option>
                 {filterFloorOptions.map((fl) => (
@@ -669,7 +661,7 @@ export function StudentsTransitionsPanel({
                   setFilterRoomId(e.target.value);
                   setPage(1);
                 }}
-                className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs"
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
               >
                 <option value="">All Rooms</option>
                 {filterRoomOptions.map((rm) => (
@@ -685,7 +677,7 @@ export function StudentsTransitionsPanel({
                   setFilterPaymentStatus(e.target.value);
                   setPage(1);
                 }}
-                className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs"
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
               >
                 <option value="">All Payment Statuses</option>
                 <option value="PAID">Paid</option>
@@ -700,7 +692,7 @@ export function StudentsTransitionsPanel({
                   setFilterResidency(e.target.value);
                   setPage(1);
                 }}
-                className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs"
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
               >
                 <option value="">All Residency Statuses</option>
                 <option value="ACTIVE">Active</option>
@@ -715,7 +707,7 @@ export function StudentsTransitionsPanel({
                   setFilterFeePlanId(e.target.value);
                   setPage(1);
                 }}
-                className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs"
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
               >
                 <option value="">All Fee Plans</option>
                 <option value="__AGREED__">Agreed Room/Bed Rate</option>
@@ -727,17 +719,17 @@ export function StudentsTransitionsPanel({
               </select>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
               <span className="text-slate-600">
                 Showing <strong>{filteredStudents.length}</strong> of{' '}
                 <strong>{dashboard?.students.length ?? 0}</strong> students
               </span>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="text-slate-500">Sort by:</label>
+                <label className="font-medium text-slate-500">Sort by:</label>
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortField)}
-                  className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
+                  className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
                 >
                   <option value="name">Name</option>
                   <option value="outstanding">Outstanding Balance</option>
@@ -749,7 +741,7 @@ export function StudentsTransitionsPanel({
                   onClick={() =>
                     setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
                   }
-                  className="h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   {sortDir === 'asc' ? '↑ Asc' : '↓ Desc'}
                 </button>
@@ -758,67 +750,63 @@ export function StudentsTransitionsPanel({
 
             {/* Directory Table / Mobile Cards */}
             {dashLoading && !dashboard ? (
-              <p className="py-8 text-center text-xs text-slate-500">
+              <p className="py-8 text-center text-xs sm:text-sm text-slate-500">
                 Loading live student directory...
               </p>
             ) : paginatedStudents.length === 0 ? (
-              <p className="py-8 text-center text-xs text-slate-500">
+              <p className="py-8 text-center text-xs sm:text-sm text-slate-500">
                 No students match the selected filters.
               </p>
             ) : (
               <>
-                {/* Desktop Table */}
-                <div className="hidden overflow-x-auto lg:block">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-slate-200 text-slate-500">
+                {/* Desktop Table — 8 clean columns visible without horizontal scroll */}
+                <div className="hidden lg:block rounded-xl border border-slate-200 overflow-hidden">
+                  <table className="w-full table-fixed text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
                       <tr>
-                        <th className="py-2 pr-3">Student</th>
-                        <th className="py-2 pr-3">Contact</th>
-                        <th className="py-2 pr-3">Building / Floor</th>
-                        <th className="py-2 pr-3">Room / Bed(s)</th>
-                        <th className="py-2 pr-3">Monthly Fee</th>
-                        <th className="py-2 pr-3">Invoiced</th>
-                        <th className="py-2 pr-3">Paid</th>
-                        <th className="py-2 pr-3">Outstanding</th>
-                        <th className="py-2 pr-3">Next Due</th>
-                        <th className="py-2 pr-3">Payment</th>
-                        <th className="py-2 pr-3">Residency</th>
-                        <th className="py-2">Actions</th>
+                        <th className="w-[15%] py-3 px-2.5 xl:px-3">Student</th>
+                        <th className="w-[19%] py-3 px-2.5 xl:px-3">Contact</th>
+                        <th className="w-[14%] py-3 px-2.5 xl:px-3">Building / Floor</th>
+                        <th className="w-[15%] py-3 px-2.5 xl:px-3">Room / Bed(s)</th>
+                        <th className="w-[10%] py-3 px-2.5 xl:px-3">Monthly Fee</th>
+                        <th className="w-[10%] py-3 px-2.5 xl:px-3">Outstanding</th>
+                        <th className="w-[9%] py-3 px-2.5 xl:px-3">Residency</th>
+                        <th className="w-[8%] py-3 px-2.5 xl:px-3 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 bg-white">
                       {paginatedStudents.map((row) => (
                         <tr
                           key={row.studentId}
                           onClick={() => void loadStudentDetail(row.studentId)}
-                          className="cursor-pointer hover:bg-slate-50/80"
+                          className="cursor-pointer hover:bg-blue-50/40 transition-colors"
                         >
-                          <td className="py-2.5 pr-3">
-                            <p className="font-semibold text-slate-900">
+                          <td className="py-3 px-2.5 xl:px-3 break-words align-top">
+                            <p className="font-bold text-slate-900">
                               {row.fullName}
                             </p>
-                            <p className="text-[11px] text-slate-500">
+                            <p className="text-[11px] font-medium text-slate-500">
                               {row.studentCode}
                             </p>
                           </td>
-                          <td className="py-2.5 pr-3">
+                          <td className="py-3 px-2.5 xl:px-3 break-words align-top">
                             <p className="text-slate-800">{row.phone || '—'}</p>
-                            <p className="text-[11px] text-slate-500">
+                            <p className="text-[11px] text-slate-500 break-all">
                               {row.email}
                             </p>
                           </td>
-                          <td className="py-2.5 pr-3">
-                            <p className="text-slate-800">
+                          <td className="py-3 px-2.5 xl:px-3 break-words align-top">
+                            <p className="font-medium text-slate-800">
                               {row.buildingName || 'Unassigned'}
                             </p>
                             <p className="text-[11px] text-slate-500">
                               {row.floorLabel || '—'}
                             </p>
                           </td>
-                          <td className="py-2.5 pr-3">
-                            <p className="font-medium text-slate-900">
+                          <td className="py-3 px-2.5 xl:px-3 break-words align-top">
+                            <p className="font-semibold text-slate-900">
                               {row.roomNumber
-                                ? `Room ${row.roomNumber} (${row.roomType})`
+                                ? `Rm ${row.roomNumber} (${row.roomType})`
                                 : 'Unassigned'}
                             </p>
                             <p className="text-[11px] text-slate-500">
@@ -827,56 +815,39 @@ export function StudentsTransitionsPanel({
                                 : 'No beds'}
                             </p>
                           </td>
-                          <td className="py-2.5 pr-3 font-medium text-slate-900">
+                          <td className="py-3 px-2.5 xl:px-3 font-semibold text-slate-900 tabular-nums whitespace-nowrap align-top">
                             {row.effectiveMonthlyFeePaise > 0
                               ? formatPaise(row.effectiveMonthlyFeePaise)
                               : '—'}
                             {row.hasActiveOverride && (
-                              <span className="block text-[10px] text-indigo-700">
+                              <span className="block text-[10px] font-medium text-indigo-700">
                                 Override
                               </span>
                             )}
                           </td>
-                          <td className="py-2.5 pr-3 text-slate-700">
-                            {formatPaise(row.totalInvoicedPaise)}
-                          </td>
-                          <td className="py-2.5 pr-3 font-medium text-emerald-700">
-                            {formatPaise(row.totalPaidPaise)}
-                          </td>
-                          <td className="py-2.5 pr-3 font-semibold text-rose-700">
+                          <td className="py-3 px-2.5 xl:px-3 font-bold text-rose-700 tabular-nums whitespace-nowrap align-top">
                             {formatPaise(row.outstandingPaise)}
                           </td>
-                          <td className="py-2.5 pr-3 text-slate-700">
-                            {row.nextDueDate || '—'}
-                          </td>
-                          <td className="py-2.5 pr-3">
+                          <td className="py-3 px-2.5 xl:px-3 whitespace-nowrap align-top">
                             <Badge
-                              className={paymentStatusBadgeClass(
-                                row.paymentStatus
-                              )}
-                            >
-                              {row.paymentStatus}
-                            </Badge>
-                          </td>
-                          <td className="py-2.5 pr-3">
-                            <Badge
-                              className={residencyBadgeClass(
+                              className={`${residencyBadgeClass(
                                 row.residencyStatus
-                              )}
+                              )} px-2 py-0.5 text-[11px]`}
                             >
                               {row.residencyStatus}
                             </Badge>
                           </td>
-                          <td className="py-2.5">
+                          <td className="py-3 px-2.5 xl:px-3 text-right whitespace-nowrap align-top">
                             <Button
                               size="sm"
                               variant="outline"
+                              className="h-8 rounded-lg border-blue-200 px-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 void loadStudentDetail(row.studentId);
                               }}
                             >
-                              <Eye className="mr-1 h-3 w-3" /> View
+                              <Eye className="mr-1 h-3.5 w-3.5" /> View
                             </Button>
                           </td>
                         </tr>
@@ -885,61 +856,77 @@ export function StudentsTransitionsPanel({
                   </table>
                 </div>
 
-                {/* Mobile Cards */}
-                <div className="space-y-2.5 lg:hidden">
-                  {paginatedStudents.map((row) => (
-                    <div
-                      key={row.studentId}
-                      onClick={() => void loadStudentDetail(row.studentId)}
-                      className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs space-y-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="font-semibold text-slate-900">
-                            {row.fullName}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {row.studentCode} · {row.phone || row.email}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          <Badge
-                            className={residencyBadgeClass(row.residencyStatus)}
-                          >
-                            {row.residencyStatus}
-                          </Badge>
-                          <Badge
-                            className={paymentStatusBadgeClass(
-                              row.paymentStatus
-                            )}
-                          >
-                            {row.paymentStatus}
-                          </Badge>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 text-[11px]">
-                        <div>
-                          <span className="text-slate-500">Accommodation:</span>{' '}
-                          <span className="font-medium text-slate-800">
-                            {row.buildingName
-                              ? `${row.buildingName} · Rm ${row.roomNumber} (${row.bedCodes.join(', ')})`
-                              : 'Unassigned'}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500">Outstanding:</span>{' '}
-                          <span className="font-semibold text-rose-700">
+                {/* Mobile Compact Table */}
+                <div className="lg:hidden rounded-xl border border-slate-200 overflow-hidden">
+                  <table className="w-full table-fixed text-left text-[11px]">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                      <tr>
+                        <th className="w-[27%] py-2 px-1.5">Student</th>
+                        <th className="w-[21%] py-2 px-1.5">Room</th>
+                        <th className="w-[20%] py-2 px-1.5">Outstanding</th>
+                        <th className="w-[17%] py-2 px-1.5">Status</th>
+                        <th className="w-[15%] py-2 px-1.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {paginatedStudents.map((row) => (
+                        <tr
+                          key={row.studentId}
+                          onClick={() => void loadStudentDetail(row.studentId)}
+                          className="cursor-pointer hover:bg-blue-50/40 transition-colors"
+                        >
+                          <td className="py-2.5 px-1.5 align-top">
+                            <p className="font-bold text-slate-900 truncate">
+                              {row.fullName}
+                            </p>
+                            <p className="text-[10px] font-medium text-slate-500 truncate">
+                              {row.studentCode}
+                            </p>
+                          </td>
+                          <td className="py-2.5 px-1.5 align-top">
+                            <p className="font-medium text-slate-800 truncate">
+                              {row.buildingName || 'Unassigned'}
+                            </p>
+                            <p className="text-[10px] text-slate-500 truncate">
+                              {row.roomNumber
+                                ? `Rm ${row.roomNumber}`
+                                : 'No room'}
+                            </p>
+                          </td>
+                          <td className="py-2.5 px-1.5 font-bold text-rose-700 tabular-nums whitespace-nowrap align-top">
                             {formatPaise(row.outstandingPaise)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                          </td>
+                          <td className="py-2.5 px-1.5 whitespace-nowrap align-top">
+                            <Badge
+                              className={`${residencyBadgeClass(
+                                row.residencyStatus
+                              )} px-1.5 py-0.5 text-[9px]`}
+                            >
+                              {row.residencyStatus}
+                            </Badge>
+                          </td>
+                          <td className="py-2.5 px-1.5 text-right whitespace-nowrap align-top">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 rounded-lg border-blue-200 px-2 text-[10px] font-semibold text-blue-700 hover:bg-blue-50"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void loadStudentDetail(row.studentId);
+                              }}
+                            >
+                              <Eye className="mr-0.5 h-3 w-3" /> View
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
 
                 {/* Pagination */}
                 <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs">
-                  <span className="text-slate-500">
+                  <span className="font-medium text-slate-600">
                     Page {safePage} of {totalPages}
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -948,8 +935,9 @@ export function StudentsTransitionsPanel({
                       variant="outline"
                       disabled={safePage <= 1}
                       onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="min-h-[36px] rounded-xl"
                     >
-                      <ChevronLeft className="h-3.5 w-3.5" />
+                      <ChevronLeft className="h-4 w-4" />
                     </Button>
                     <Button
                       size="sm"
@@ -958,8 +946,9 @@ export function StudentsTransitionsPanel({
                       onClick={() =>
                         setPage((p) => Math.min(totalPages, p + 1))
                       }
+                      className="min-h-[36px] rounded-xl"
                     >
-                      <ChevronRight className="h-3.5 w-3.5" />
+                      <ChevronRight className="h-4 w-4" />
                     </Button>
                   </div>
                 </div>

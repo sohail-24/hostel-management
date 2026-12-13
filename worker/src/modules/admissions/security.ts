@@ -1,7 +1,7 @@
 import { sha256Hex } from '@worker/security/session';
 import { AppError } from '@worker/types/errors';
 
-export const MAX_ADMISSION_DOC_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_ADMISSION_DOC_BYTES = 5 * 1024 * 1024; // 5 MB (preserves original unedited smartphone photos)
 
 export const ALLOWED_DOC_MIME_TYPES = new Set([
   'image/jpeg',
@@ -83,7 +83,7 @@ export async function validateUploadedDocumentSignature(input: {
   if (input.bytes.byteLength > MAX_ADMISSION_DOC_BYTES) {
     throw new AppError(
       'FILE_TOO_LARGE',
-      'Uploaded file exceeds the 2 MB maximum limit.',
+      'Uploaded file exceeds the 5 MB maximum limit.',
       413
     );
   }

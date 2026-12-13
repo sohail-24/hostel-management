@@ -10,6 +10,7 @@ import type {
 } from '@worker/modules/billing/billing.repository';
 import {
   calculateProRata,
+  computeRecurringMonthlyPaymentDate,
   daysBetweenInclusive,
   parseIsoDateToEpochDay,
   resolveBillingPeriodBounds,
@@ -26,6 +27,7 @@ import { AppError } from '@worker/types/errors';
 import type {
   AdmissionQrTokenRecord,
   AdmissionsStore,
+  ApplicationAdvancePaymentRecord,
   ApplicationDocKind,
   BedReservationRecord,
   StudentApplicationRecord,
@@ -37,6 +39,7 @@ import {
   generateSecureOpaqueToken,
   hashOpaqueToken,
   maskIdentityDocumentNumber,
+  MAX_ADMISSION_DOC_BYTES,
   validateUploadedDocumentSignature,
 } from './security';
 
@@ -100,6 +103,91 @@ function generateTemporaryPassword(length = 12): string {
     chars.push(all[bytes[i]! % all.length]!);
   }
   return chars.join('');
+}
+
+export type AdvancePaymentStatus =
+  | 'NOT_REQUESTED'
+  | 'PAYMENT_PENDING'
+  | 'PARTIALLY_RECEIVED'
+  | 'FULLY_RECEIVED';
+
+export interface ApplicationAdvanceSummary {
+  readonly requestedAdvancePaise: number;
+  readonly receivedAdvancePaise: number;
+  readonly outstandingAdvancePaise: number;
+  readonly advanceStatus: AdvancePaymentStatus;
+  readonly currency: string;
+  readonly payments: ApplicationAdvancePaymentRecord[];
+}
+
+export function computeAdvanceSummary(
+  requestedAdvancePaise: number,
+  payments: ApplicationAdvancePaymentRecord[],
+  currency = 'INR'
+): ApplicationAdvanceSummary {
+  const safeRequested = Math.max(0, Math.round(requestedAdvancePaise));
+  const receivedAdvancePaise = payments.reduce(
+    (sum, p) => sum + p.amountPaise,
+    0
+  );
+  const outstandingAdvancePaise = Math.max(
+    0,
+    safeRequested - receivedAdvancePaise
+  );
+  let advanceStatus: AdvancePaymentStatus = 'NOT_REQUESTED';
+  if (safeRequested <= 0 && receivedAdvancePaise === 0) {
+    advanceStatus = 'NOT_REQUESTED';
+  } else if (receivedAdvancePaise <= 0) {
+    advanceStatus = 'PAYMENT_PENDING';
+  } else if (receivedAdvancePaise < safeRequested) {
+    advanceStatus = 'PARTIALLY_RECEIVED';
+  } else {
+    advanceStatus = 'FULLY_RECEIVED';
+  }
+  return {
+    requestedAdvancePaise: safeRequested,
+    receivedAdvancePaise,
+    outstandingAdvancePaise,
+    advanceStatus,
+    currency,
+    payments,
+  };
+}
+
+export function generateUniqueStudentUsernameFromMobile(
+  mobile: string | null | undefined,
+  existingStudentCodes: Iterable<string>
+): string {
+  const existing = new Set<string>();
+  for (const code of existingStudentCodes) {
+    const trimmed = code.trim();
+    if (trimmed) {
+      existing.add(trimmed.toUpperCase());
+    }
+  }
+  const digits = (mobile ?? '').replace(/\D/g, '');
+  if (digits.length < 6) {
+    throw new AppError(
+      'INVALID_MOBILE_NUMBER',
+      'Registered mobile number must contain at least 6 digits to generate a student username.',
+      400
+    );
+  }
+  const baseCode = `STC-${digits.slice(-6)}`;
+
+  if (!existing.has(baseCode.toUpperCase())) {
+    return baseCode;
+  }
+
+  let suffix = 2;
+  while (suffix < 100_000) {
+    const candidate = `${baseCode}-${suffix}`;
+    if (!existing.has(candidate.toUpperCase())) {
+      return candidate;
+    }
+    suffix += 1;
+  }
+  return `${baseCode}-${Date.now()}`;
 }
 
 export class HostelAdmissionsService {
@@ -188,6 +276,13 @@ export class HostelAdmissionsService {
     if (!existing) {
       throw new AppError('NOT_FOUND', 'QR registration record not found.', 404);
     }
+    if (existing.tokenType === 'PERMANENT' && input.status !== 'ACTIVE') {
+      throw new AppError(
+        'PERMANENT_QR_LIFETIME_ACTIVE',
+        'Permanent Hostel Registration QR is lifetime-active and cannot be paused or revoked directly. Use Rotate Permanent QR to replace it.',
+        400
+      );
+    }
     if (existing.status === 'REVOKED' && input.status === 'ACTIVE') {
       throw new AppError(
         'QR_REVOKED',
@@ -224,6 +319,70 @@ export class HostelAdmissionsService {
       });
     }
     return this.createPermanentQrInternal(actorUserId);
+  }
+
+  async rotateCampaignQr(
+    qrId: string,
+    _actorUserId: string
+  ): Promise<AdmissionQrTokenRecord> {
+    const existing = await this.store.findQrById(qrId);
+    if (!existing) {
+      throw new AppError('NOT_FOUND', 'Campaign QR record not found.', 404);
+    }
+    if (existing.tokenType !== 'CAMPAIGN') {
+      throw new AppError(
+        'INVALID_TOKEN_TYPE',
+        'Permanent Hostel Registration QR must use permanent QR rotation.',
+        400
+      );
+    }
+    if (existing.status === 'REVOKED') {
+      throw new AppError(
+        'QR_REVOKED',
+        'A revoked campaign QR cannot be rotated.',
+        409
+      );
+    }
+    const rawToken = generateSecureOpaqueToken('qrc_');
+    const tokenHash = await hashOpaqueToken(rawToken);
+    return this.store.updateQrToken(existing.id, {
+      publicToken: rawToken,
+      tokenHash,
+      updatedAt: new Date(),
+    });
+  }
+
+  async deleteCampaignQr(
+    qrId: string,
+    _actorUserId: string
+  ): Promise<{ deleted: true; id: string; campaignName: string }> {
+    const existing = await this.store.findQrById(qrId);
+    if (!existing) {
+      throw new AppError('NOT_FOUND', 'Campaign QR record not found.', 404);
+    }
+    if (existing.tokenType === 'PERMANENT') {
+      throw new AppError(
+        'PERMANENT_QR_PROTECTED',
+        'Permanent Hostel Registration QR cannot be deleted.',
+        400
+      );
+    }
+    if (!this.store.deleteQrTokenById) {
+      throw new AppError(
+        'UNSUPPORTED_OPERATION',
+        'Campaign deletion is not supported by the current repository.',
+        500
+      );
+    }
+    const deleted = await this.store.deleteQrTokenById(existing.id);
+    if (!deleted) {
+      throw new AppError('NOT_FOUND', 'Campaign QR record not found.', 404);
+    }
+    return {
+      deleted: true,
+      id: existing.id,
+      campaignName: existing.campaignName,
+    };
   }
 
   async createCampaignQr(input: {
@@ -283,7 +442,7 @@ export class HostelAdmissionsService {
       tokenType: qr.tokenType,
       campaignName: qr.campaignName,
       description: qr.description,
-      maxDocumentBytes: 2 * 1024 * 1024,
+      maxDocumentBytes: MAX_ADMISSION_DOC_BYTES,
       acceptedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
       identityDocOptions: [
         { value: 'PASSPORT', label: 'Passport' },
@@ -698,7 +857,205 @@ export class HostelAdmissionsService {
         lastAttemptAt: inv.lastAttemptAt,
         createdAt: inv.createdAt,
       })),
+      advanceSummary: computeAdvanceSummary(
+        app.requestedAdvancePaise ?? 0,
+        this.store.listAdvancePayments
+          ? await this.store.listAdvancePayments(app.id)
+          : []
+      ),
     };
+  }
+
+  async updateRequestedAdvance(input: {
+    applicationId: string;
+    requestedAdvancePaise: number;
+    actorUserId: string;
+  }): Promise<ApplicationAdvanceSummary> {
+    const app = await this.store.findApplicationById(input.applicationId);
+    if (!app || app.deletedAt) {
+      throw new AppError('NOT_FOUND', 'Student application not found.', 404);
+    }
+    if (
+      !Number.isInteger(input.requestedAdvancePaise) ||
+      input.requestedAdvancePaise < 0 ||
+      input.requestedAdvancePaise > 100_000_000
+    ) {
+      throw new AppError(
+        'INVALID_ADVANCE_AMOUNT',
+        'Requested advance amount must be a non-negative integer amount within safe limits.',
+        400
+      );
+    }
+
+    const payments = this.store.listAdvancePayments
+      ? await this.store.listAdvancePayments(app.id)
+      : [];
+    const receivedAdvancePaise = payments.reduce(
+      (sum, p) => sum + p.amountPaise,
+      0
+    );
+    if (input.requestedAdvancePaise < receivedAdvancePaise) {
+      throw new AppError(
+        'ADVANCE_BELOW_RECEIVED',
+        `Requested advance cannot be less than already received advance (${receivedAdvancePaise} paise).`,
+        409
+      );
+    }
+
+    const previousRequested = app.requestedAdvancePaise ?? 0;
+    const now = new Date();
+    if (previousRequested !== input.requestedAdvancePaise) {
+      await this.store.updateApplication(app.id, {
+        requestedAdvancePaise: input.requestedAdvancePaise,
+        updatedAt: now,
+      });
+      await this.store.insertHistory({
+        applicationId: app.id,
+        versionNumber: app.versionNumber,
+        eventType: 'ADVANCE_REQUEST_UPDATED',
+        actorType: 'HOSTEL_ADMIN',
+        actorUserId: input.actorUserId,
+        previousValuesJson: { requestedAdvancePaise: previousRequested },
+        newValuesJson: { requestedAdvancePaise: input.requestedAdvancePaise },
+        notes: `Requested advance updated from ${previousRequested} to ${input.requestedAdvancePaise} paise.`,
+        now,
+      });
+    }
+
+    return computeAdvanceSummary(input.requestedAdvancePaise, payments);
+  }
+
+  async recordAdvancePayment(input: {
+    applicationId: string;
+    actorUserId: string;
+    amountPaise: number;
+    paymentDate: string;
+    paymentMethod: 'CASH' | 'BANK_TRANSFER' | 'UPI_MANUAL';
+    referenceNumber?: string | null;
+    remarks?: string | null;
+    idempotencyKey?: string | null;
+  }): Promise<{
+    payment: ApplicationAdvancePaymentRecord;
+    advanceSummary: ApplicationAdvanceSummary;
+  }> {
+    const app = await this.store.findApplicationById(input.applicationId);
+    if (!app || app.deletedAt) {
+      throw new AppError('NOT_FOUND', 'Student application not found.', 404);
+    }
+    if (
+      !Number.isInteger(input.amountPaise) ||
+      input.amountPaise <= 0 ||
+      input.amountPaise > 100_000_000
+    ) {
+      throw new AppError(
+        'INVALID_PAYMENT_AMOUNT',
+        'Advance payment amount must be greater than zero.',
+        400
+      );
+    }
+    parseIsoDateToEpochDay(input.paymentDate);
+
+    if (
+      input.paymentMethod !== 'CASH' &&
+      input.paymentMethod !== 'BANK_TRANSFER' &&
+      input.paymentMethod !== 'UPI_MANUAL'
+    ) {
+      throw new AppError(
+        'INVALID_PAYMENT_METHOD',
+        'Payment method must be CASH, BANK_TRANSFER, or UPI_MANUAL.',
+        400
+      );
+    }
+
+    if (!this.store.createAdvancePayment || !this.store.listAdvancePayments) {
+      throw new AppError(
+        'UNSUPPORTED_OPERATION',
+        'Advance payment persistence is not supported by the current repository.',
+        500
+      );
+    }
+
+    const cleanIdemp = input.idempotencyKey?.trim() || null;
+    if (cleanIdemp && this.store.findAdvancePaymentByIdempotencyKey) {
+      const existingPayment =
+        await this.store.findAdvancePaymentByIdempotencyKey(app.id, cleanIdemp);
+      if (existingPayment) {
+        throw new AppError(
+          'DUPLICATE_PAYMENT',
+          'Duplicate advance payment submission detected.',
+          409
+        );
+      }
+    }
+
+    const requestedAdvancePaise = app.requestedAdvancePaise ?? 0;
+    if (requestedAdvancePaise <= 0) {
+      throw new AppError(
+        'ADVANCE_NOT_REQUESTED',
+        'Set a Requested Advance Amount before recording an advance payment.',
+        400
+      );
+    }
+
+    const existingPayments = await this.store.listAdvancePayments(app.id);
+    const receivedSoFar = existingPayments.reduce(
+      (sum, p) => sum + p.amountPaise,
+      0
+    );
+    if (receivedSoFar + input.amountPaise > requestedAdvancePaise) {
+      throw new AppError(
+        'PAYMENT_EXCEEDS_REQUESTED',
+        'Payment amount exceeds the outstanding advance balance.',
+        400
+      );
+    }
+
+    const now = new Date();
+    const payment = await this.store.createAdvancePayment({
+      applicationId: app.id,
+      studentId: app.linkedStudentId ?? null,
+      amountPaise: input.amountPaise,
+      currency: 'INR',
+      paymentDate: input.paymentDate,
+      paymentMethod: input.paymentMethod,
+      referenceNumber: input.referenceNumber?.trim() || null,
+      remarks: input.remarks?.trim() || null,
+      idempotencyKey: cleanIdemp,
+      recordedByUserId: input.actorUserId,
+      now,
+    });
+
+    const updatedPayments = [payment, ...existingPayments];
+    const advanceSummary = computeAdvanceSummary(
+      requestedAdvancePaise,
+      updatedPayments
+    );
+
+    await this.store.insertHistory({
+      applicationId: app.id,
+      versionNumber: app.versionNumber,
+      eventType: 'ADVANCE_PAYMENT_RECORDED',
+      actorType: 'HOSTEL_ADMIN',
+      actorUserId: input.actorUserId,
+      previousValuesJson: {
+        receivedAdvancePaise: receivedSoFar,
+        outstandingAdvancePaise: Math.max(0, requestedAdvancePaise - receivedSoFar),
+      },
+      newValuesJson: {
+        paymentId: payment.id,
+        amountPaise: payment.amountPaise,
+        paymentMethod: payment.paymentMethod,
+        paymentDate: payment.paymentDate,
+        referenceNumber: payment.referenceNumber,
+        receivedAdvancePaise: advanceSummary.receivedAdvancePaise,
+        outstandingAdvancePaise: advanceSummary.outstandingAdvancePaise,
+        advanceStatus: advanceSummary.advanceStatus,
+      },
+      notes: `Recorded advance payment of ${payment.amountPaise} paise via ${payment.paymentMethod} on ${payment.paymentDate}.`,
+      now,
+    });
+
+    return { payment, advanceSummary };
   }
 
   async downloadAuthorizedDocument(input: {
@@ -1083,6 +1440,7 @@ export class HostelAdmissionsService {
     billingCycle?: BillingCycle;
     startDate: string;
     finalPricePaise?: number;
+    requestedAdvancePaise?: number;
   }) {
     parseIsoDateToEpochDay(input.startDate);
     const requestedBedIds = Array.from(
@@ -1419,6 +1777,7 @@ export class HostelAdmissionsService {
     billingCycle?: BillingCycle;
     startDate: string;
     finalPricePaise?: number;
+    requestedAdvancePaise?: number;
   }) {
     const app = await this.store.findApplicationById(input.applicationId);
     if (!app || app.deletedAt) {
@@ -1448,6 +1807,24 @@ export class HostelAdmissionsService {
       finalPricePaise: input.finalPricePaise,
     });
 
+    const advancePayments = this.store.listAdvancePayments
+      ? await this.store.listAdvancePayments(app.id)
+      : [];
+    const effectiveRequestedAdvance =
+      input.requestedAdvancePaise !== undefined
+        ? input.requestedAdvancePaise
+        : (app.requestedAdvancePaise ?? 0);
+    if (
+      !Number.isInteger(effectiveRequestedAdvance) ||
+      effectiveRequestedAdvance < 0
+    ) {
+      throw new AppError(
+        'INVALID_ADVANCE_AMOUNT',
+        'Requested advance amount must be a non-negative integer amount.',
+        400
+      );
+    }
+
     return {
       applicationId: app.id,
       applicationRef: app.applicationRef,
@@ -1476,8 +1853,17 @@ export class HostelAdmissionsService {
       stayDays: calc.stayDays,
       totalPeriodDays: calc.totalPeriodDays,
       firstInvoiceAmountPaise: calc.firstInvoiceAmountPaise,
+      nextMonthlyPaymentDate: computeRecurringMonthlyPaymentDate(
+        input.startDate,
+        1
+      ),
       isProRata: calc.isProRata,
       currency: calc.currency,
+      advanceSummary: computeAdvanceSummary(
+        effectiveRequestedAdvance,
+        advancePayments,
+        calc.currency
+      ),
     };
   }
 
@@ -1495,6 +1881,7 @@ export class HostelAdmissionsService {
     dueDate?: string;
     finalPricePaise?: number;
     priceAdjustmentReason?: string | null;
+    requestedAdvancePaise?: number;
     confirmExplicit: boolean;
     idempotencyKey?: string | null;
     notes?: string | null;
@@ -1509,11 +1896,10 @@ export class HostelAdmissionsService {
       );
     }
 
-    const startDay = parseIsoDateToEpochDay(input.startDate);
-    const defaultDueMs = (startDay + 7) * 86_400_000;
+    parseIsoDateToEpochDay(input.startDate);
     const dueDate =
       input.dueDate?.trim() ||
-      new Date(defaultDueMs).toISOString().slice(0, 10);
+      computeRecurringMonthlyPaymentDate(input.startDate, 1);
     parseIsoDateToEpochDay(dueDate);
 
     return runWithTenantCapacityLock(
@@ -1572,6 +1958,19 @@ export class HostelAdmissionsService {
             'INVALID_STATUS',
             `Only pending or under-review applications can be confirmed (current: ${app.status}).`,
             409
+          );
+        }
+
+        if (
+          input.requestedAdvancePaise !== undefined &&
+          (!Number.isInteger(input.requestedAdvancePaise) ||
+            input.requestedAdvancePaise < 0 ||
+            input.requestedAdvancePaise > 100_000_000)
+        ) {
+          throw new AppError(
+            'INVALID_ADVANCE_AMOUNT',
+            'Requested advance amount must be a non-negative integer amount.',
+            400
           );
         }
 
@@ -1637,9 +2036,11 @@ export class HostelAdmissionsService {
         let generatedTemporaryPassword: string | null = null;
 
         if (!studentId || !userId) {
-          studentCode = `STU-${now.getUTCFullYear().toString().slice(-2)}${String(
-            Math.floor(1000 + Math.random() * 9000)
-          )}`;
+          const existingStudents = await this.billingStore.listStudents();
+          studentCode = generateUniqueStudentUsernameFromMobile(
+            app.mobile,
+            existingStudents.map((s) => s.studentCode)
+          );
           generatedTemporaryPassword = generateTemporaryPassword();
           const temporaryPasswordHash = await hashPassword(
             generatedTemporaryPassword
@@ -1793,6 +2194,50 @@ export class HostelAdmissionsService {
           now,
         });
 
+        const advancePayments = this.store.listAdvancePayments
+          ? await this.store.listAdvancePayments(app.id)
+          : [];
+        const finalRequestedAdvance =
+          input.requestedAdvancePaise !== undefined
+            ? input.requestedAdvancePaise
+            : (app.requestedAdvancePaise ?? 0);
+        if (
+          !Number.isInteger(finalRequestedAdvance) ||
+          finalRequestedAdvance < 0 ||
+          finalRequestedAdvance > 100_000_000
+        ) {
+          throw new AppError(
+            'INVALID_ADVANCE_AMOUNT',
+            'Requested advance amount must be a non-negative integer amount.',
+            400
+          );
+        }
+        const receivedAdvancePaise = advancePayments.reduce(
+          (sum, p) => sum + p.amountPaise,
+          0
+        );
+        if (finalRequestedAdvance < receivedAdvancePaise) {
+          throw new AppError(
+            'ADVANCE_BELOW_RECEIVED',
+            'Requested advance cannot be less than already received advance.',
+            409
+          );
+        }
+        if (
+          input.requestedAdvancePaise !== undefined &&
+          input.requestedAdvancePaise !== (app.requestedAdvancePaise ?? 0)
+        ) {
+          await this.store.updateApplication(app.id, {
+            requestedAdvancePaise: finalRequestedAdvance,
+            updatedAt: now,
+          });
+        }
+        const advanceSummary = computeAdvanceSummary(
+          finalRequestedAdvance,
+          advancePayments,
+          calc.currency
+        );
+
         return {
           idempotentReplay: false,
           application: updatedApp,
@@ -1800,6 +2245,7 @@ export class HostelAdmissionsService {
           studentCode,
           allocationId: allocation.id,
           invoice,
+          advanceSummary,
           credentials: generatedTemporaryPassword
             ? {
                 username: studentCode,
@@ -2366,11 +2812,11 @@ export class HostelAdmissionsService {
       '/student/login'
     );
     const credentialLineText = input.temporaryPassword
-      ? `\nUsername (Student Code): ${input.studentCode ?? ''}\nTemporary Password: ${input.temporaryPassword}\nSign in at: ${loginUrl} (you will be asked to change your password on first login).`
-      : `\nUsername (Student Code): ${input.studentCode ?? ''}\nSign in at: ${loginUrl} or set a new password using this link (expires in ${hours}h): ${activateUrl}`;
+      ? `\nUsername: ${input.studentCode ?? ''}\nTemporary Password: ${input.temporaryPassword}\nSign in at: ${loginUrl} (you will be asked to change your password on first login).`
+      : `\nUsername: ${input.studentCode ?? ''}\nSign in at: ${loginUrl} or set a new password using this link (expires in ${hours}h): ${activateUrl}`;
     const credentialLineHtml = input.temporaryPassword
-      ? `<p><strong>Username (Student Code):</strong> <code>${input.studentCode ?? ''}</code><br/><strong>Temporary Password:</strong> <code>${input.temporaryPassword}</code></p><p><a href="${loginUrl}">Sign in to Student Portal</a> (you will be required to change your password on first login).</p>`
-      : `<p><strong>Username (Student Code):</strong> <code>${input.studentCode ?? ''}</code></p><p><a href="${activateUrl}">Set / Reset Student Portal Password</a> (expires in ${hours}h) or <a href="${loginUrl}">Sign in to Student Portal</a>.</p>`;
+      ? `<p><strong>Username:</strong> <code>${input.studentCode ?? ''}</code><br/><strong>Temporary Password:</strong> <code>${input.temporaryPassword}</code></p><p><a href="${loginUrl}">Sign in to Student Portal</a> (you will be required to change your password on first login).</p>`
+      : `<p><strong>Username:</strong> <code>${input.studentCode ?? ''}</code></p><p><a href="${activateUrl}">Set / Reset Student Portal Password</a> (expires in ${hours}h) or <a href="${loginUrl}">Sign in to Student Portal</a>.</p>`;
 
     const mailRes = await this.mailer.sendMail({
       to: input.application.email,
@@ -3148,34 +3594,15 @@ export class HostelAdmissionsService {
     return this.store.getStudentPortalData(userId);
   }
 
-  async updateStudentOwnName(input: {
+  async updateStudentOwnName(_input: {
     userId: string;
     fullName: string;
   }): Promise<{ fullName: string }> {
-    const normalized = input.fullName.trim().replace(/\s+/g, ' ');
-    if (normalized.length < 2 || normalized.length > 160) {
-      throw new AppError(
-        'INVALID_INPUT',
-        'Full name must be between 2 and 160 characters.',
-        400
-      );
-    }
-    if (!this.store.updateStudentProfileName) {
-      throw new AppError(
-        'UNSUPPORTED_OPERATION',
-        'Profile name update is not supported by this repository.',
-        500
-      );
-    }
-    const updated = await this.store.updateStudentProfileName({
-      userId: input.userId,
-      fullName: normalized,
-      now: new Date(),
-    });
-    if (!updated) {
-      throw new AppError('NOT_FOUND', 'Student profile not found.', 404);
-    }
-    return updated;
+    throw new AppError(
+      'FORBIDDEN',
+      'Students cannot edit profile identity details. Contact your Hostel Admin.',
+      403
+    );
   }
 
   async downloadStudentOwnDocument(input: {

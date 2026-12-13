@@ -71,6 +71,7 @@ export const EXPECTED_HOSTEL_TABLES = [
   'accommodation_pricing_rules',
   'account_transactions',
   'admission_qr_tokens',
+  'application_advance_payments',
   'application_correction_requests',
   'application_documents',
   'application_history',

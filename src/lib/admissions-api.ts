@@ -171,6 +171,36 @@ export interface ApplicationAllocationOptionsDto {
   }>;
 }
 
+export type AdvancePaymentStatus =
+  | 'NOT_REQUESTED'
+  | 'PAYMENT_PENDING'
+  | 'PARTIALLY_RECEIVED'
+  | 'FULLY_RECEIVED';
+
+export interface ApplicationAdvancePaymentDto {
+  id: string;
+  applicationId: string;
+  studentId: string | null;
+  amountPaise: number;
+  currency: string;
+  paymentDate: string;
+  paymentMethod: 'CASH' | 'BANK_TRANSFER' | 'UPI_MANUAL' | string;
+  referenceNumber: string | null;
+  remarks: string | null;
+  idempotencyKey: string | null;
+  recordedByUserId: string | null;
+  createdAt: string;
+}
+
+export interface ApplicationAdvanceSummaryDto {
+  requestedAdvancePaise: number;
+  receivedAdvancePaise: number;
+  outstandingAdvancePaise: number;
+  advanceStatus: AdvancePaymentStatus;
+  currency: string;
+  payments: ApplicationAdvancePaymentDto[];
+}
+
 export interface AdmissionPreviewDto {
   applicationId: string;
   applicationRef: string;
@@ -204,8 +234,10 @@ export interface AdmissionPreviewDto {
   stayDays: number;
   totalPeriodDays: number;
   firstInvoiceAmountPaise: number;
+  nextMonthlyPaymentDate?: string;
   isProRata: boolean;
   currency: string;
+  advanceSummary?: ApplicationAdvanceSummaryDto;
 }
 
 export interface AllocationPreviewDto {
@@ -223,8 +255,10 @@ export interface AllocationPreviewDto {
   stayDays: number;
   totalPeriodDays: number;
   firstInvoiceAmountPaise: number;
+  nextMonthlyPaymentDate?: string;
   isProRata: boolean;
   currency: string;
+  advanceSummary?: ApplicationAdvanceSummaryDto;
 }
 
 export interface PublicQrRegistrationMeta {
@@ -515,6 +549,18 @@ export function createHostelAdmissionsApi(hostelSlug?: string, csrfToken?: strin
         { method: 'POST', csrfToken, body: {} }
       ),
 
+    rotateCampaignQr: (qrId: string) =>
+      callJson<{ campaign: AdmissionQrTokenDto }>(
+        `${prefix}/admin/qr/campaigns/${encodeURIComponent(qrId)}/rotate`,
+        { method: 'POST', csrfToken, body: {} }
+      ),
+
+    deleteCampaignQr: (qrId: string) =>
+      callJson<{ deleted: true; id: string; campaignName: string }>(
+        `${prefix}/admin/qr/campaigns/${encodeURIComponent(qrId)}`,
+        { method: 'DELETE', csrfToken }
+      ),
+
     updateQrStatus: (qrId: string, status: QrTokenStatus) =>
       callJson<{ qr: AdmissionQrTokenDto }>(
         `${prefix}/admin/qr/${encodeURIComponent(qrId)}/status`,
@@ -589,6 +635,7 @@ export function createHostelAdmissionsApi(hostelSlug?: string, csrfToken?: strin
         history: ApplicationHistoryDto[];
         correctionRequests: ApplicationCorrectionMetaDto[];
         invitations: StudentInvitationMetaDto[];
+        advanceSummary?: ApplicationAdvanceSummaryDto;
       }>(`${prefix}/admin/applications/${encodeURIComponent(applicationId)}`),
 
     getDocumentUrl: (applicationId: string, documentId: string) =>
@@ -621,6 +668,7 @@ export function createHostelAdmissionsApi(hostelSlug?: string, csrfToken?: strin
         billingCycle?: BillingCycle;
         startDate: string;
         finalPricePaise?: number;
+        requestedAdvancePaise?: number;
       }
     ) =>
       callJson<{ preview: AdmissionPreviewDto }>(
@@ -644,6 +692,7 @@ export function createHostelAdmissionsApi(hostelSlug?: string, csrfToken?: strin
         dueDate?: string;
         finalPricePaise?: number;
         priceAdjustmentReason?: string | null;
+        requestedAdvancePaise?: number;
         confirmExplicit: boolean;
         idempotencyKey?: string;
         notes?: string;
@@ -674,10 +723,43 @@ export function createHostelAdmissionsApi(hostelSlug?: string, csrfToken?: strin
           deliveryErrorSafe: string | null;
           expiresAt: string;
         } | null;
+        advanceSummary?: ApplicationAdvanceSummaryDto;
       }>(
         `${prefix}/admin/applications/${encodeURIComponent(
           applicationId
         )}/confirm-admission`,
+        { method: 'POST', csrfToken, body }
+      ),
+
+    updateAdvanceRequest: (
+      applicationId: string,
+      requestedAdvancePaise: number
+    ) =>
+      callJson<{ advanceSummary: ApplicationAdvanceSummaryDto }>(
+        `${prefix}/admin/applications/${encodeURIComponent(
+          applicationId
+        )}/advance-request`,
+        { method: 'PATCH', csrfToken, body: { requestedAdvancePaise } }
+      ),
+
+    recordAdvancePayment: (
+      applicationId: string,
+      body: {
+        amountPaise: number;
+        paymentDate: string;
+        paymentMethod: 'CASH' | 'BANK_TRANSFER' | 'UPI_MANUAL';
+        referenceNumber?: string;
+        remarks?: string;
+        idempotencyKey?: string;
+      }
+    ) =>
+      callJson<{
+        payment: ApplicationAdvancePaymentDto;
+        advanceSummary: ApplicationAdvanceSummaryDto;
+      }>(
+        `${prefix}/admin/applications/${encodeURIComponent(
+          applicationId
+        )}/advance-payments`,
         { method: 'POST', csrfToken, body }
       ),
 
@@ -847,6 +929,73 @@ export function createHostelAdmissionsApi(hostelSlug?: string, csrfToken?: strin
   };
 }
 
+export interface StudentCashPaymentRequestDto {
+  readonly id: string;
+  readonly feeRecordId: string;
+  readonly studentId: string;
+  readonly amountPaise: number;
+  readonly currency: string;
+  readonly paymentDate: string;
+  readonly notes: string | null;
+  readonly status: 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
+  readonly reviewedAt: string | null;
+  readonly rejectionReason: string | null;
+  readonly resultingPaymentId: string | null;
+  readonly createdAt: string;
+}
+
+export interface StudentPaymentAttemptDto {
+  readonly id: string;
+  readonly feeRecordId: string;
+  readonly studentId: string;
+  readonly provider: 'RAZORPAY' | 'STRIPE' | 'MANUAL_OFFLINE';
+  readonly amountPaise: number;
+  readonly currency: string;
+  readonly gatewayOrderId: string;
+  readonly status:
+    | 'CREATED'
+    | 'PENDING_WEBHOOK'
+    | 'SUCCEEDED'
+    | 'FAILED'
+    | 'EXPIRED';
+  readonly failureReason: string | null;
+  readonly createdAt: string;
+}
+
+export interface StudentFeesDashboardDto {
+  readonly razorpayEnabled: boolean;
+  readonly invoices: Array<{
+    readonly id: string;
+    readonly invoiceNumber: string | null;
+    readonly billingPeriodLabel: string;
+    readonly amountDuePaise: number;
+    readonly amountPaidPaise: number;
+    readonly status: string;
+    readonly dueDate: string;
+    readonly currency: string;
+  }>;
+  readonly payments: Array<{
+    readonly id: string;
+    readonly feeRecordId: string;
+    readonly amountPaise: number;
+    readonly paymentMethod: string;
+    readonly status: string;
+    readonly gatewayOrderId: string | null;
+    readonly gatewayPaymentId: string | null;
+    readonly paidAt: string | null;
+    readonly createdAt: string;
+    readonly currency: string;
+  }>;
+  readonly paymentAttempts: StudentPaymentAttemptDto[];
+  readonly cashRequests: StudentCashPaymentRequestDto[];
+  readonly summary: {
+    readonly totalOutstandingPaise: number;
+    readonly totalPaidPaise: number;
+    readonly pendingRequestsCount: number;
+    readonly nextDueDate: string | null;
+  };
+}
+
 export function createStudentPortalApi(
   hostelSlug?: string,
   csrfToken?: string
@@ -855,12 +1004,52 @@ export function createStudentPortalApi(
   return {
     getPortalSnapshot: () =>
       callJson<StudentPortalSnapshotDto>(`${prefix}/student/portal`),
-    updateProfileName: (fullName: string) =>
-      callJson<{ fullName: string }>(`${prefix}/student/profile`, {
-        method: 'PATCH',
+    getStudentFees: () =>
+      callJson<StudentFeesDashboardDto>(`${prefix}/student/fees`),
+    createRazorpayOrder: (feeRecordId: string, idempotencyKey?: string) =>
+      callJson<{
+        order: {
+          attemptId: string;
+          orderId: string;
+          keyId: string;
+          amountPaise: number;
+          currency: string;
+          invoiceNumber: string | null;
+        };
+      }>(`${prefix}/student/fees/razorpay/order`, {
+        method: 'POST',
         csrfToken,
-        body: { fullName },
+        body: { feeRecordId, idempotencyKey },
       }),
+    verifyRazorpayPayment: (body: {
+      feeRecordId: string;
+      razorpayOrderId: string;
+      razorpayPaymentId: string;
+      razorpaySignature: string;
+    }) =>
+      callJson<{ payment: unknown; deduplicated: boolean }>(
+        `${prefix}/student/fees/razorpay/verify`,
+        {
+          method: 'POST',
+          csrfToken,
+          body,
+        }
+      ),
+    submitCashPaymentRequest: (body: {
+      feeRecordId: string;
+      amountPaise: number;
+      paymentDate: string;
+      notes?: string | null;
+      idempotencyKey?: string;
+    }) =>
+      callJson<{ request: StudentCashPaymentRequestDto }>(
+        `${prefix}/student/fees/cash-requests`,
+        {
+          method: 'POST',
+          csrfToken,
+          body,
+        }
+      ),
     getDocumentUrl: (documentId: string) =>
       `${prefix}/student/documents/${encodeURIComponent(documentId)}`,
   };

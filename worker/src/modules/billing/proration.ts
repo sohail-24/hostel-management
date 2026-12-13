@@ -61,6 +61,31 @@ function getLastDayOfMonth(year: number, month1To12: number): number {
 }
 
 /**
+ * Computes the recurring monthly payment date anchored to the student's
+ * original joining day (e.g., Dec 13 -> Jan 13 -> Feb 13), clamping safely
+ * to the last valid day of shorter months (e.g., Jan 31 -> Feb 28/29 -> Mar 31)
+ * without losing the original anchor day.
+ */
+export function computeRecurringMonthlyPaymentDate(
+  joinIsoDate: string,
+  monthsAhead = 1
+): string {
+  parseIsoDateToEpochDay(joinIsoDate);
+  const [yStr, mStr, dStr] = joinIsoDate.trim().split('-');
+  const joinYear = Number(yStr);
+  const joinMonth = Number(mStr); // 1..12
+  const joinDay = Number(dStr);
+
+  const totalMonths = joinYear * 12 + (joinMonth - 1) + monthsAhead;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = (totalMonths % 12) + 1; // 1..12
+  const maxDay = getLastDayOfMonth(targetYear, targetMonth);
+  const targetDay = Math.min(joinDay, maxDay);
+
+  return `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`;
+}
+
+/**
  * Resolves exact calendar `[periodStart, periodEnd]` boundaries in UTC for any of the four supported
  * billing cycles (`MONTHLY`, `QUARTERLY`, `HALF_YEARLY`, `ANNUAL`), accurately handling leap years.
  */

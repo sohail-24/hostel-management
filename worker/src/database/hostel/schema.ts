@@ -1572,6 +1572,7 @@ export const studentApplications = pgTable(
       { onDelete: 'set null' }
     ),
     deletionReason: text('deletion_reason'),
+    requestedAdvancePaise: integer('requested_advance_paise').notNull().default(0),
     submittedAt: timestamp('submitted_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -2121,6 +2122,108 @@ export const recurringExpenseOccurrences = pgTable(
     index('recurring_expense_occurrences_status_date_idx').on(
       table.status,
       table.occurrenceDate
+    ),
+  ]
+);
+
+/**
+ * 44. application_advance_payments
+ * Tracks advance payment transactions recorded against admission applications.
+ */
+export const applicationAdvancePayments = pgTable(
+  'application_advance_payments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    applicationId: uuid('application_id')
+      .notNull()
+      .references(() => studentApplications.id, { onDelete: 'cascade' }),
+    studentId: uuid('student_id').references(() => studentProfiles.id, {
+      onDelete: 'set null',
+    }),
+    amountPaise: integer('amount_paise').notNull(),
+    currency: varchar('currency', { length: 8 }).notNull().default('INR'),
+    paymentDate: date('payment_date').notNull(),
+    paymentMethod: varchar('payment_method', { length: 24 }).notNull(),
+    referenceNumber: varchar('reference_number', { length: 120 }),
+    remarks: text('remarks'),
+    idempotencyKey: varchar('idempotency_key', { length: 160 }),
+    recordedByUserId: uuid('recorded_by_user_id').references(
+      () => hostelUsers.id,
+      { onDelete: 'set null' }
+    ),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex('application_advance_payments_idemp_uq').on(
+      table.applicationId,
+      table.idempotencyKey
+    ),
+    index('application_advance_payments_app_date_idx').on(
+      table.applicationId,
+      table.paymentDate
+    ),
+    index('application_advance_payments_student_idx').on(table.studentId),
+    check(
+      'application_advance_payments_amount_pos_chk',
+      sql`${table.amountPaise} > 0`
+    ),
+  ]
+);
+
+/**
+ * 45. student_cash_payment_requests
+ * Tracks student-submitted physical cash payment verification requests pending Hostel Admin approval.
+ */
+export const studentCashPaymentRequests = pgTable(
+  'student_cash_payment_requests',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    feeRecordId: uuid('fee_record_id')
+      .notNull()
+      .references(() => studentFeeRecords.id, { onDelete: 'restrict' }),
+    studentId: uuid('student_id')
+      .notNull()
+      .references(() => studentProfiles.id, { onDelete: 'restrict' }),
+    amountPaise: integer('amount_paise').notNull(),
+    currency: varchar('currency', { length: 8 }).notNull().default('INR'),
+    paymentDate: date('payment_date').notNull(),
+    notes: text('notes'),
+    status: varchar('status', { length: 32 })
+      .notNull()
+      .default('PENDING_VERIFICATION'),
+    reviewedByUserId: uuid('reviewed_by_user_id').references(
+      () => hostelUsers.id,
+      { onDelete: 'set null' }
+    ),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    rejectionReason: text('rejection_reason'),
+    resultingPaymentId: uuid('resulting_payment_id').references(
+      () => studentPayments.id,
+      { onDelete: 'set null' }
+    ),
+    idempotencyKey: varchar('idempotency_key', { length: 160 }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex('student_cash_requests_idemp_uq').on(
+      table.studentId,
+      table.idempotencyKey
+    ),
+    index('student_cash_requests_student_status_idx').on(
+      table.studentId,
+      table.status
+    ),
+    index('student_cash_requests_fee_record_idx').on(table.feeRecordId),
+    check(
+      'student_cash_payment_requests_amount_pos_chk',
+      sql`${table.amountPaise} > 0`
     ),
   ]
 );

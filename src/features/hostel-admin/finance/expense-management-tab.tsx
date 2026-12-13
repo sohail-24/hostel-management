@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import {
+  AlertCircle,
   BellRing,
   CalendarClock,
   CheckCircle2,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { DashboardStatCard } from '../components/dashboard-cards';
 import {
   formatPaise,
   rupeesInputToPaise,
@@ -591,17 +593,22 @@ export function ExpenseManagementTab({
   };
 
   return (
-    <div className="space-y-5">
-      {/* Expense Overview Cards + Action Bar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-900">
-            Expense Management &amp; Recurring Confirmations
-          </h3>
-          <p className="text-xs text-slate-500">
-            Pending recurring reminders require explicit confirmation before
-            recording an expense or debiting any account.
-          </p>
+    <div className="space-y-5 min-w-0">
+      {/* Expense Overview Action Bar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-sm">
+            <Receipt className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div>
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
+              Expense Management &amp; Recurring Confirmations
+            </h3>
+            <p className="text-xs text-slate-500">
+              Pending recurring reminders require explicit confirmation before
+              recording an expense or debiting any account.
+            </p>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -609,8 +616,9 @@ export function ExpenseManagementTab({
             size="sm"
             variant="outline"
             onClick={() => setShowCategoriesModal(true)}
+            className="min-h-[40px] rounded-xl px-3.5 text-xs font-semibold"
           >
-            <FolderPlus className="mr-1.5 h-3.5 w-3.5" />
+            <FolderPlus className="mr-1.5 h-4 w-4" />
             Manage Categories
           </Button>
           <Button
@@ -622,71 +630,68 @@ export function ExpenseManagementTab({
               }
               setShowAddModal(true);
             }}
+            className="min-h-[40px] rounded-xl px-4 text-xs font-semibold"
           >
-            <Plus className="mr-1.5 h-3.5 w-3.5" />
+            <Plus className="mr-1.5 h-4 w-4" />
             Add Expense
           </Button>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <span className="text-[11px] font-medium text-slate-500">
-            Total Incurred
-          </span>
-          <p className="mt-1 text-base font-bold text-slate-900">
-            {formatPaise(totalIncurredPaise)}
-          </p>
-        </div>
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5">
-          <span className="text-[11px] font-medium text-emerald-800">
-            Paid Expenses
-          </span>
-          <p className="mt-1 text-base font-bold text-emerald-700">
-            {formatPaise(totalPaidPaise)}
-          </p>
-        </div>
-        <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5">
-          <span className="text-[11px] font-medium text-amber-800">
-            Unpaid Balance
-          </span>
-          <p className="mt-1 text-base font-bold text-amber-700">
-            {formatPaise(totalUnpaidPaise)}
-          </p>
-        </div>
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5">
-          <span className="text-[11px] font-medium text-indigo-800">
-            Pending Confirmations
-          </span>
-          <p className="mt-1 text-base font-bold text-indigo-700">
-            {pendingOccurrences.length}
-          </p>
-          <span className="text-[10px] text-indigo-600">
-            Excluded from P&amp;L until confirmed
-          </span>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <span className="text-[11px] font-medium text-slate-500">
-            Active Schedules
-          </span>
-          <p className="mt-1 text-base font-bold text-slate-900">
-            {activeSchedulesCount}
-          </p>
-        </div>
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-5">
+        <DashboardStatCard
+          title="Total Incurred"
+          value={formatPaise(totalIncurredPaise)}
+          helperText={`${expenses.length} recorded expenses`}
+          icon={Receipt}
+          tone="rose"
+        />
+        <DashboardStatCard
+          title="Paid Expenses"
+          value={formatPaise(totalPaidPaise)}
+          helperText="Settled via Cash/Bank/UPI"
+          icon={CheckCircle2}
+          tone="emerald"
+        />
+        <DashboardStatCard
+          title="Unpaid Balance"
+          value={formatPaise(totalUnpaidPaise)}
+          helperText="Outstanding payables"
+          icon={AlertCircle}
+          tone="amber"
+        />
+        <DashboardStatCard
+          title="Pending Confirmations"
+          value={pendingOccurrences.length}
+          helperText="Excluded from P&L until confirmed"
+          icon={BellRing}
+          tone="blue"
+        />
+        <DashboardStatCard
+          title="Active Schedules"
+          value={activeSchedulesCount}
+          helperText={`${schedules.length} total schedules`}
+          icon={CalendarClock}
+          tone="purple"
+        />
       </div>
 
       {/* Pending Recurring Confirmations */}
-      <div className="rounded-xl border border-indigo-200 bg-indigo-50/20 p-4">
-        <div className="flex items-center gap-2">
-          <BellRing className="h-4 w-4 text-indigo-600" />
-          <h4 className="text-sm font-semibold text-slate-900">
-            Pending Recurring Confirmations ({pendingOccurrences.length})
-          </h4>
+      <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 sm:p-5 shadow-xs">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-xs">
+            <BellRing className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div>
+            <h4 className="text-sm sm:text-base font-bold text-slate-900">
+              Pending Recurring Confirmations ({pendingOccurrences.length})
+            </h4>
+            <p className="text-xs text-slate-600">
+              Confirm actual bill amount and payment details, or
+              postpone/dismiss with a reason.
+            </p>
+          </div>
         </div>
-        <p className="mt-0.5 text-xs text-slate-600">
-          Confirm actual bill amount and payment details, or postpone/dismiss
-          with a reason.
-        </p>
 
         {pendingOccurrences.length === 0 ? (
           <p className="mt-3 text-xs text-slate-500">
@@ -751,25 +756,25 @@ export function ExpenseManagementTab({
       </div>
 
       {/* Expense List */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <h4 className="text-sm font-semibold text-slate-900">
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <h4 className="text-sm sm:text-base font-bold text-slate-900">
             Recorded Expenses ({filteredExpenses.length})
           </h4>
-          <div className="flex flex-wrap gap-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-slate-400" />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 sm:flex-initial min-w-[180px]">
+              <Search className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-slate-400" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search name, vendor, #..."
-                className="h-8 rounded-md border border-slate-300 bg-white pr-2 pl-8 text-xs"
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white pr-3 pl-9 text-xs sm:text-sm"
               />
             </div>
             <select
               value={filterCatId}
               onChange={(e) => setFilterCatId(e.target.value)}
-              className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
             >
               <option value="">All categories</option>
               {categories.map((c) => (
@@ -783,7 +788,7 @@ export function ExpenseManagementTab({
               onChange={(e) =>
                 setFilterStatus(e.target.value as ExpensePaymentStatus | '')
               }
-              className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
             >
               <option value="">All statuses</option>
               <option value="UNPAID">Unpaid</option>
@@ -794,9 +799,9 @@ export function ExpenseManagementTab({
           </div>
         </div>
 
-        <div className="mt-3 overflow-x-auto">
+        <div className="mt-4 overflow-x-auto">
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+            <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
               <tr>
                 <th className="px-3 py-2">Expense</th>
                 <th className="px-3 py-2">Category</th>

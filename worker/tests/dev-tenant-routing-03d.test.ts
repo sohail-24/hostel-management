@@ -642,7 +642,7 @@ describe('Stage 03D — Localhost Multi-Tenant Routing, Password Reset & Isolati
     expect(allowedWorkspace.status).toBe(200);
 
     // 6. Idle / expired session is rejected
-    h.setClock(new Date('2026-11-30T15:00:00Z')); // +3h > 2h idle timeout
+    h.setClock(new Date('2026-12-07T13:00:00Z')); // +7d 1h > 7d idle timeout
     const expiredCheck = await h.app.request(
       'http://localhost:5173/api/dev/hostels/sohail-student-residency/auth/session',
       { headers: { Host: 'localhost:5173', Cookie: secondCookie } },
@@ -651,7 +651,7 @@ describe('Stage 03D — Localhost Multi-Tenant Routing, Password Reset & Isolati
     expect(expiredCheck.status).toBe(401);
 
     // 7. Explicit logout revokes fresh session
-    h.setClock(new Date('2026-11-30T15:05:00Z'));
+    h.setClock(new Date('2026-12-07T13:05:00Z'));
     const thirdLogin = await h.app.request(
       'http://localhost:5173/api/dev/hostels/sohail-student-residency/auth/admin/login',
       {

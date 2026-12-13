@@ -1868,7 +1868,7 @@ describe('Hostel Admin Accommodation & Student QR Admission System (Milestone 06
     const firstPermToken = qrData.permanentQr.publicToken;
     expect(firstPermToken.startsWith('qrp_')).toBe(true);
 
-    await req(
+    const pausePermRes = await req(
       `/api/dev/hostels/hostel-a/admin/qr/${qrData.permanentQr.id}/status`,
       {
         method: 'POST',
@@ -1880,10 +1880,11 @@ describe('Hostel Admin Accommodation & Student QR Admission System (Milestone 06
         body: JSON.stringify({ status: 'PAUSED' }),
       }
     );
-    const pausedPublic = await req(
+    expect(pausePermRes.status).toBe(400);
+    const activePublic = await req(
       `/api/dev/hostels/hostel-a/public/register/${firstPermToken}`
     );
-    expect(pausedPublic.status).toBe(403);
+    expect(activePublic.status).toBe(200);
 
     const rotRes = await req(
       '/api/dev/hostels/hostel-a/admin/qr/permanent/rotate',

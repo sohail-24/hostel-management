@@ -41,6 +41,7 @@ export interface TenantSessionRecord {
   readonly csrfTokenHash: string;
   readonly lastSeenAt: Date;
   readonly expiresAt: Date;
+  readonly createdAt?: Date;
   readonly studentProfileId: string | null;
   readonly studentCode: string | null;
   readonly residencyStatus:
@@ -80,7 +81,7 @@ export interface TenantAuthRepository {
     tokenHash: string,
     now: Date
   ): Promise<TenantSessionRecord | null>;
-  touchSession(sessionId: string, now: Date): Promise<void>;
+  touchSession(sessionId: string, now: Date, expiresAt?: Date): Promise<void>;
   revokeSession(sessionId: string, now: Date): Promise<void>;
   revokeAllUserSessions(userId: string, now: Date): Promise<void>;
 }
@@ -233,6 +234,7 @@ export class DrizzleTenantAuthRepository implements TenantAuthRepository {
         csrfTokenHash: hostelSessions.csrfTokenHash,
         lastSeenAt: hostelSessions.lastSeenAt,
         expiresAt: hostelSessions.expiresAt,
+        createdAt: hostelSessions.createdAt,
         studentProfileId: studentProfiles.id,
         studentCode: studentProfiles.studentCode,
         residencyStatus: studentProfiles.residencyStatus,
@@ -257,10 +259,14 @@ export class DrizzleTenantAuthRepository implements TenantAuthRepository {
     return rows[0] ?? null;
   }
 
-  async touchSession(sessionId: string, now: Date): Promise<void> {
+  async touchSession(
+    sessionId: string,
+    now: Date,
+    expiresAt?: Date
+  ): Promise<void> {
     await this.hostelDb
       .update(hostelSessions)
-      .set({ lastSeenAt: now })
+      .set(expiresAt ? { lastSeenAt: now, expiresAt } : { lastSeenAt: now })
       .where(eq(hostelSessions.id, sessionId));
   }
 

@@ -525,39 +525,8 @@ describe('Stage 15 — Student Profile Final Polish', () => {
     expect(loginBody.user.fullName).toBe('Aarav Sharma');
     const cookie = extractSessionCookie(loginRes.headers.get('set-cookie'));
 
-    // Failed update (invalid name) leaves session.user.fullName unchanged
-    const failUpdate = await fx.workerApp.request(
-      'https://www.hostela.com/api/tenant/student/profile',
-      {
-        method: 'PATCH',
-        headers: {
-          Host: HOSTEL_A.hostname,
-          Cookie: cookie,
-          'X-CSRF-Token': loginBody.csrfToken,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ fullName: 'X' }),
-      },
-      TEST_ENV
-    );
-    expect(failUpdate.status).toBe(400);
-
-    const sessionAfterFail = await fx.workerApp.request(
-      'https://www.hostela.com/api/tenant/auth/session',
-      {
-        method: 'GET',
-        headers: { Host: HOSTEL_A.hostname, Cookie: cookie },
-      },
-      TEST_ENV
-    );
-    expect(sessionAfterFail.status).toBe(200);
-    const sessionFailJson = (await sessionAfterFail.json()) as {
-      user: { fullName: string };
-    };
-    expect(sessionFailJson.user.fullName).toBe('Aarav Sharma');
-
-    // Successful update refreshes session.user.fullName immediately without re-login
-    const okUpdate = await fx.workerApp.request(
+    // Direct PATCH /student/profile is forbidden (403) and leaves session.user.fullName unchanged
+    const blockedUpdate = await fx.workerApp.request(
       'https://www.hostela.com/api/tenant/student/profile',
       {
         method: 'PATCH',
@@ -571,9 +540,9 @@ describe('Stage 15 — Student Profile Final Polish', () => {
       },
       TEST_ENV
     );
-    expect(okUpdate.status).toBe(200);
+    expect(blockedUpdate.status).toBe(403);
 
-    const sessionAfterOk = await fx.workerApp.request(
+    const sessionAfterBlocked = await fx.workerApp.request(
       'https://www.hostela.com/api/tenant/auth/session',
       {
         method: 'GET',
@@ -581,11 +550,33 @@ describe('Stage 15 — Student Profile Final Polish', () => {
       },
       TEST_ENV
     );
-    expect(sessionAfterOk.status).toBe(200);
-    const sessionOkJson = (await sessionAfterOk.json()) as {
+    expect(sessionAfterBlocked.status).toBe(200);
+    const sessionJson = (await sessionAfterBlocked.json()) as {
       user: { fullName: string };
     };
-    expect(sessionOkJson.user.fullName).toBe('Aarav R. Sharma');
+    expect(sessionJson.user.fullName).toBe('Aarav Sharma');
+  });
+
+  it('Stage 17F.3: Personal Profile UI is read-only without edit, save, or cancel controls', async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const portalSource = await fs.readFile(
+      path.resolve(__dirname, '../../src/features/student/student-portal-page.tsx'),
+      'utf8'
+    );
+    const apiSource = await fs.readFile(
+      path.resolve(__dirname, '../../src/lib/admissions-api.ts'),
+      'utf8'
+    );
+
+    expect(portalSource).toContain('Personal Profile');
+    expect(portalSource).toContain('{profile.fullName}');
+    expect(portalSource).toContain('Student Code');
+    expect(portalSource).toContain('Accommodation Summary');
+    expect(portalSource).not.toContain('Edit Profile');
+    expect(portalSource).not.toContain('student-profile-fullname');
+    expect(portalSource).not.toContain('updateProfileName');
+    expect(apiSource).not.toContain('updateProfileName');
   });
 
   it('6, 7, 8. Sanitizes Content-Disposition filenames (ordinary, malicious, Unicode), enforces ownership & cross-tenant isolation', async () => {

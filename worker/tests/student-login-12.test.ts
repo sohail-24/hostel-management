@@ -871,7 +871,7 @@ describe('Student Login Account Creation & First-Login Password Change', () => {
     expect(res.idempotentReplay).toBe(false);
     expect(res.credentials).not.toBeNull();
     expect(res.credentials?.username).toBe(res.studentCode);
-    expect(res.credentials?.username).toMatch(/^STU-\d+$/);
+    expect(res.credentials?.username).toMatch(/^STC-\d{6}(-\d+)?$/);
     expect(res.credentials?.mustResetPassword).toBe(true);
     expect(res.credentials?.temporaryPassword.length).toBeGreaterThanOrEqual(
       10

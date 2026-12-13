@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  CreditCard,
   DoorOpen,
   Edit3,
   History,
@@ -22,6 +23,7 @@ import {
   BillingApiError,
   formatPaise,
   rupeesInputToPaise,
+  type AccommodationSummaryDto,
   type BedDto,
   type BillingCycle,
   type BuildingDto,
@@ -35,6 +37,7 @@ import {
 } from '../../lib/hostel-billing-api';
 import type { BedReservationDto } from '../../lib/admissions-api';
 import type { TenantSubscriptionOverviewDto } from '../../lib/subscription-api';
+import { DashboardStatCard } from './components/dashboard-cards';
 
 interface AccommodationsPricingPanelProps {
   readonly api: ReturnType<
@@ -43,6 +46,7 @@ interface AccommodationsPricingPanelProps {
   readonly buildings: BuildingDto[];
   readonly rooms: RoomDto[];
   readonly beds: BedDto[];
+  readonly accommodationSummary?: AccommodationSummaryDto | null;
   readonly feePlans: FeePlanDto[];
   readonly pricingRules: PricingRuleDto[];
   readonly students?: StudentDto[];
@@ -180,6 +184,7 @@ export function AccommodationsPricingPanel({
   buildings,
   rooms,
   beds,
+  accommodationSummary,
   feePlans,
   pricingRules,
   students = [],
@@ -191,9 +196,7 @@ export function AccommodationsPricingPanel({
   onSuccess,
 }: AccommodationsPricingPanelProps) {
   const todayIso = new Date().toISOString().slice(0, 10);
-  const [activeTab, setActiveTab] = useState<'inventory' | 'pricing'>(
-    'inventory'
-  );
+  const [pricingExpanded, setPricingExpanded] = useState(false);
   const [activeForm, setActiveForm] = useState<
     'building' | 'room' | 'bed' | null
   >(null);
@@ -426,31 +429,79 @@ export function AccommodationsPricingPanel({
   );
 
   const metrics = useMemo(() => {
-    const totalBeds = beds.length;
-    const occupiedBeds = beds.filter((b) => b.status === 'OCCUPIED').length;
-    const reservedBeds = beds.filter(
-      (b) => b.status === 'RESERVED' || activeReservationByBedId.has(b.id)
+    if (accommodationSummary) {
+      return accommodationSummary;
+    }
+
+    const activeBuildingIds = new Set(activeBuildings.map((b) => b.id));
+    const activeRooms = rooms.filter(
+      (r) =>
+        r.buildingId !== null &&
+        activeBuildingIds.has(r.buildingId) &&
+        r.status !== 'INACTIVE'
+    );
+    const activeRoomIds = new Set(activeRooms.map((r) => r.id));
+    const activeBeds = beds.filter((b) => activeRoomIds.has(b.roomId));
+
+    const isReservedBed = (b: BedDto) =>
+      b.status !== 'OCCUPIED' &&
+      b.status !== 'MAINTENANCE' &&
+      (b.status === 'RESERVED' || activeReservationByBedId.has(b.id));
+
+    const totalBeds = activeBeds.length;
+    const occupiedBeds = activeBeds.filter(
+      (b) => b.status === 'OCCUPIED'
     ).length;
-    const availableRooms = rooms.filter((r) => r.status === 'AVAILABLE').length;
+    const maintenanceBeds = activeBeds.filter(
+      (b) => b.status === 'MAINTENANCE'
+    ).length;
+    const reservedBeds = activeBeds.filter(isReservedBed).length;
+    const vacantBeds = activeBeds.filter(
+      (b) =>
+        b.status === 'VACANT' &&
+        b.assignedStudentId === null &&
+        !activeReservationByBedId.has(b.id)
+    ).length;
+
+    const availableRooms = activeRooms.filter(
+      (r) => r.status === 'AVAILABLE'
+    ).length;
+    const maintenanceRooms = activeRooms.filter(
+      (r) => r.status === 'MAINTENANCE'
+    ).length;
+    const reservedRooms = activeRooms.filter((r) =>
+      activeBeds.some((b) => b.roomId === r.id && isReservedBed(b))
+    ).length;
+    const occupiedRooms = activeRooms.filter((r) =>
+      activeBeds.some((b) => b.roomId === r.id && b.status === 'OCCUPIED')
+    ).length;
     const occupancyPct =
       totalBeds > 0 ? Math.round((occupiedBeds / totalBeds) * 100) : 0;
+
     return {
       totalBuildings: buildings.length,
       activeBuildings: activeBuildings.length,
-      totalRooms: rooms.length,
+      totalRooms: activeRooms.length,
       availableRooms,
+      reservedRooms,
+      occupiedRooms,
+      maintenanceRooms,
       totalBeds,
-      occupiedBeds,
+      vacantBeds,
       reservedBeds,
-      vacantBeds: Math.max(0, totalBeds - occupiedBeds - reservedBeds),
+      occupiedBeds,
+      maintenanceBeds,
       occupancyPct,
+      unassignedRoomsCount: unassignedRooms.length,
     };
   }, [
+    accommodationSummary,
     buildings.length,
-    activeBuildings.length,
+    activeBuildings,
     rooms,
     beds,
     activeReservationByBedId,
+    unassignedRooms.length,
   ]);
 
   const selectedRoomBuilding = buildingById.get(rmBuildingId);
@@ -1175,157 +1226,117 @@ export function AccommodationsPricingPanel({
   return (
     <div className="space-y-6">
       {/* Header & Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900">
-            Accommodations &amp; Fee Pricing
-          </h2>
-          <p className="text-xs text-slate-500">
-            Manage subscription-scoped Buildings, Floors, Rooms (Per Bed / Per Room), Beds, and Effective-Dated Pricing.
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+            Rooms &amp; Accommodation
+          </h1>
+          <p className="mt-1 text-xs sm:text-sm text-slate-600">
+            Manage buildings, floors, rooms, beds, and effective-dated pricing rules.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            role="tablist"
+            aria-label="Rooms and accommodation view"
+            className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1"
+          >
             <button
               type="button"
-              onClick={() => setActiveTab('inventory')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                activeTab === 'inventory'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
+              role="tab"
+              aria-selected="true"
+              className="min-h-[40px] rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white shadow-xs"
             >
               Buildings, Rooms &amp; Beds
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('pricing')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                activeTab === 'pricing'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              Fee Plans &amp; Pricing Rules
             </button>
           </div>
           <button
             type="button"
             disabled={busy}
             onClick={() => void onRefresh()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            <span>Refresh</span>
           </button>
         </div>
       </div>
 
       {/* Top Subscription & Inventory Summary */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-            Current Plan
-          </span>
-          <p className="mt-2 truncate text-base font-bold text-slate-900">
-            {planNameLabel}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {activeSubscription
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-6">
+        <DashboardStatCard
+          title="Current Plan"
+          value={planNameLabel}
+          helperText={
+            activeSubscription
               ? activeSubscription.effectiveLifecycle
-              : 'Subscription unavailable'}
-          </p>
-        </div>
+              : 'Subscription unavailable'
+          }
+          icon={CreditCard}
+          tone="blue"
+        />
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              Building Usage
-            </span>
-            <ShieldAlert
-              className={`h-4 w-4 ${
-                isBuildingLimitReached ? 'text-amber-500' : 'text-emerald-500'
-              }`}
-            />
-          </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900">
-            {maxBuildingsAllowed !== null
+        <DashboardStatCard
+          title="Building Usage"
+          value={
+            maxBuildingsAllowed !== null
               ? `${usedBuildingsCount} / ${maxBuildingsAllowed}`
-              : `${usedBuildingsCount} / —`}
-          </p>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-            <div
-              className={`h-full rounded-full ${
-                isBuildingLimitReached ? 'bg-amber-500' : 'bg-emerald-500'
-              }`}
-              style={{ width: `${buildingUsagePct}%` }}
-            />
-          </div>
-          <p className="mt-1 text-[11px] text-slate-500">
-            {remainingBuildingCapacity !== null
+              : `${usedBuildingsCount} / —`
+          }
+          helperText={
+            remainingBuildingCapacity !== null
               ? `${remainingBuildingCapacity} remaining`
-              : 'Plan limits unavailable'}
-          </p>
-        </div>
+              : 'Plan limits unavailable'
+          }
+          icon={ShieldAlert}
+          tone="amber"
+          footer={
+            <div className="h-2 w-full overflow-hidden rounded-full bg-amber-100">
+              <div
+                className={`h-full rounded-full ${
+                  isBuildingLimitReached ? 'bg-orange-600' : 'bg-emerald-600'
+                }`}
+                style={{ width: `${buildingUsagePct}%` }}
+              />
+            </div>
+          }
+        />
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              Buildings
-            </span>
-            <Building2 className="h-4 w-4 text-slate-400" />
-          </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900">
-            {metrics.totalBuildings}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {metrics.activeBuildings} active
-          </p>
-        </div>
+        <DashboardStatCard
+          title="Buildings"
+          value={metrics.activeBuildings}
+          helperText={
+            metrics.totalBuildings === metrics.activeBuildings
+              ? `${metrics.activeBuildings} active`
+              : `${metrics.activeBuildings} active · ${metrics.totalBuildings} total`
+          }
+          icon={Building2}
+          tone="purple"
+        />
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              Rooms
-            </span>
-            <DoorOpen className="h-4 w-4 text-slate-400" />
-          </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900">
-            {metrics.totalRooms}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {metrics.availableRooms} available
-          </p>
-        </div>
+        <DashboardStatCard
+          title="Rooms"
+          value={metrics.totalRooms}
+          helperText={`${metrics.availableRooms} available · ${metrics.reservedRooms} reserved`}
+          icon={DoorOpen}
+          tone="cyan"
+        />
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              Beds
-            </span>
-            <Layers className="h-4 w-4 text-slate-400" />
-          </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900">
-            {metrics.totalBeds}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {metrics.vacantBeds} vacant · {metrics.reservedBeds} reserved
-          </p>
-        </div>
+        <DashboardStatCard
+          title="Beds"
+          value={metrics.totalBeds}
+          helperText={`${metrics.vacantBeds} vacant · ${metrics.reservedBeds} reserved`}
+          icon={Layers}
+          tone="emerald"
+        />
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              Occupancy
-            </span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-          </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900">
-            {metrics.occupancyPct}%
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {metrics.occupiedBeds} of {metrics.totalBeds} occupied
-          </p>
-        </div>
+        <DashboardStatCard
+          title="Occupancy"
+          value={`${metrics.occupancyPct}%`}
+          helperText={`${metrics.occupiedBeds} of ${metrics.totalBeds} occupied`}
+          icon={CheckCircle2}
+          tone="rose"
+        />
       </div>
 
       {error && (
@@ -1339,20 +1350,19 @@ export function AccommodationsPricingPanel({
         </div>
       )}
 
-      {activeTab === 'inventory' ? (
-        <div className="space-y-5">
+      <div className="space-y-5">
           {/* Subscription Building Limit Notice */}
           {isBuildingLimitReached && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-sm text-amber-900">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3.5 text-sm text-amber-950 shadow-xs">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
                 <div>
                   <p className="font-semibold">
                     {maxBuildingsAllowed === null
                       ? 'Building Creation Locked — Active Subscription Required'
                       : `Building Limit Reached (${usedBuildingsCount} / ${maxBuildingsAllowed} on ${planNameLabel})`}
                   </p>
-                  <p className="text-xs text-amber-800">
+                  <p className="mt-0.5 text-xs sm:text-sm text-amber-900">
                     {maxBuildingsAllowed === null
                       ? 'Subscription entitlement limits could not be verified. Check your Subscription & Plan status before adding buildings.'
                       : `Your ${planNameLabel} plan allows up to ${maxBuildingsAllowed} building(s). Upgrade your plan to register additional hostel buildings.`}
@@ -1363,9 +1373,9 @@ export function AccommodationsPricingPanel({
                 <button
                   type="button"
                   onClick={() => onNavigateModule('subscription')}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-800"
+                  className="inline-flex min-h-[40px] self-start sm:self-auto shrink-0 items-center gap-1.5 rounded-xl bg-amber-800 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-amber-900 cursor-pointer"
                 >
-                  Upgrade Plan <ArrowUpRight className="h-3.5 w-3.5" />
+                  Upgrade Plan <ArrowUpRight className="h-4 w-4" />
                 </button>
               )}
             </div>
@@ -1373,23 +1383,23 @@ export function AccommodationsPricingPanel({
 
           {/* Unassigned Legacy Rooms Banner */}
           {unassignedRooms.length > 0 && (
-            <div className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-amber-900">
-                  <AlertTriangle className="h-4 w-4 text-amber-600" />
-                  <h3 className="text-sm font-semibold">
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 shadow-xs space-y-3">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2 text-amber-950">
+                  <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
+                  <h3 className="text-sm font-bold">
                     Unassigned Rooms Detected ({unassignedRooms.length})
                   </h3>
                 </div>
-                <span className="text-xs text-slate-500">
+                <span className="text-xs text-slate-600">
                   Assign these rooms to an active building &amp; floor without affecting existing beds or residents.
                 </span>
               </div>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2">
                 {unassignedRooms.map((room) => (
                   <div
                     key={room.id}
-                    className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs"
+                    className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-white px-3 py-2 text-xs"
                   >
                     <div>
                       <span className="font-semibold text-slate-900">
@@ -1404,7 +1414,7 @@ export function AccommodationsPricingPanel({
                       type="button"
                       disabled={activeBuildings.length === 0}
                       onClick={() => startEditRoom(room)}
-                      className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-40"
+                      className="min-h-[36px] rounded-lg bg-blue-700 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-40 cursor-pointer"
                     >
                       Assign Building
                     </button>
@@ -1415,44 +1425,44 @@ export function AccommodationsPricingPanel({
           )}
 
           {/* Primary Action Bar & Filter Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 disabled={busy || isBuildingLimitReached}
                 onClick={openAddBuildingForm}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
               >
-                <Plus className="h-3.5 w-3.5" /> Add Building
+                <Plus className="h-4 w-4" /> Add Building
               </button>
 
               <button
                 type="button"
                 disabled={busy || activeBuildings.length === 0}
                 onClick={() => openAddRoomForm()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
               >
-                <DoorOpen className="h-3.5 w-3.5" /> Add Room
+                <DoorOpen className="h-4 w-4 text-teal-600" /> Add Room
               </button>
 
               <button
                 type="button"
                 disabled={busy || rooms.length === 0}
                 onClick={() => openAddBedForm()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
               >
-                <BedDouble className="h-3.5 w-3.5" /> Add Bed
+                <BedDouble className="h-4 w-4 text-emerald-600" /> Add Bed
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
               <select
                 value={buildingFilter}
                 onChange={(e) => {
                   setBuildingFilter(e.target.value);
                   setFloorFilter('ALL');
                 }}
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm text-slate-800"
               >
                 <option value="ALL">All Buildings ({buildings.length})</option>
                 {buildings.map((b) => (
@@ -1464,7 +1474,7 @@ export function AccommodationsPricingPanel({
               <select
                 value={floorFilter}
                 onChange={(e) => setFloorFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm text-slate-800"
               >
                 <option value="ALL">All Floors</option>
                 {filterFloorOptions.map((fl) => (
@@ -1476,7 +1486,7 @@ export function AccommodationsPricingPanel({
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm text-slate-800"
               >
                 <option value="ALL">All Room Statuses</option>
                 <option value="AVAILABLE">AVAILABLE</option>
@@ -2665,38 +2675,41 @@ export function AccommodationsPricingPanel({
                 return (
                   <div
                     key={b.id}
-                    className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+                    className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-5 py-4">
+                    <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                       <button
                         type="button"
                         onClick={() => toggleBuildingExpanded(b.id)}
-                        className="flex items-center gap-2.5 text-left"
+                        className="flex items-center gap-3 text-left min-w-0 cursor-pointer"
                       >
-                        {isCollapsed ? (
-                          <ChevronRight className="h-4 w-4 text-slate-500" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4 text-slate-500" />
-                        )}
-                        <div>
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 border border-blue-200/80">
+                          <Building2 className="h-5 w-5" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-bold text-slate-900">
+                            <span className="text-base font-bold text-slate-900">
                               {b.name}
                             </span>
-                            <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-700">
+                            <span className="rounded-md bg-slate-200/80 px-2 py-0.5 text-xs font-semibold uppercase text-slate-700">
                               {b.code}
                             </span>
                             <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
                                 b.isActive
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-slate-200 text-slate-600'
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  : 'border-slate-200 bg-slate-100 text-slate-600'
                               }`}
                             >
                               {b.isActive ? 'ACTIVE' : 'INACTIVE'}
                             </span>
+                            {isCollapsed ? (
+                              <ChevronRight className="h-4 w-4 text-slate-500" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4 text-slate-500" />
+                            )}
                           </div>
-                          <p className="mt-0.5 text-xs text-slate-500">
+                          <p className="mt-1 text-xs sm:text-sm text-slate-600">
                             {b.totalFloors ?? 1} floor(s) · {allBuildingRooms.length}{' '}
                             room(s) · {allBuildingBeds.length} bed(s) (
                             {occupiedBuildingBeds} occupied)
@@ -2705,22 +2718,22 @@ export function AccommodationsPricingPanel({
                         </div>
                       </button>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         {b.isActive && (
                           <button
                             type="button"
                             onClick={() => openAddRoomForm(b.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
                           >
-                            <Plus className="h-3 w-3" /> Add Room
+                            <Plus className="h-3.5 w-3.5" /> Add Room
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => startEditBuilding(b)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                         >
-                          <Edit3 className="h-3 w-3" /> Edit Building
+                          <Edit3 className="h-3.5 w-3.5" /> Edit Building
                         </button>
                         <button
                           type="button"
@@ -2735,15 +2748,15 @@ export function AccommodationsPricingPanel({
                                   : undefined,
                             })
                           }
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                         >
-                          <Trash2 className="h-3 w-3" /> Delete
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
                         </button>
                       </div>
                     </div>
 
                     {!isCollapsed && (
-                      <div className="divide-y divide-slate-100 p-5">
+                      <div className="divide-y divide-slate-200 p-4 sm:p-5">
                         {floorsToDisplay.map((floorName) => {
                           const floorRooms = buildingRooms.filter(
                             (r) =>
@@ -2759,14 +2772,14 @@ export function AccommodationsPricingPanel({
                           return (
                             <div
                               key={floorName}
-                              className="py-4 first:pt-0 last:pb-0"
+                              className="py-5 first:pt-0 last:pb-0"
                             >
-                              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-2">
-                                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-800">
+                              <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                  <span className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-800">
                                     {floorName}
                                   </span>
-                                  <span className="text-xs text-slate-500">
+                                  <span className="text-xs sm:text-sm text-slate-600">
                                     {floorRooms.length} room(s) · {floorBeds.length}{' '}
                                     bed(s) · {floorOccupied} occupied
                                   </span>
@@ -2777,20 +2790,20 @@ export function AccommodationsPricingPanel({
                                     onClick={() =>
                                       openAddRoomForm(b.id, floorName)
                                     }
-                                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                                   >
-                                    <Plus className="h-3 w-3" /> Add Room on{' '}
-                                    {floorName}
+                                    <Plus className="h-3.5 w-3.5 text-blue-600" />{' '}
+                                    Add Room on {floorName}
                                   </button>
                                 )}
                               </div>
 
                               {floorRooms.length === 0 ? (
-                                <p className="rounded-xl border border-dashed border-slate-200 px-3 py-2.5 text-xs text-slate-400">
+                                <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-3.5 py-3 text-xs text-slate-500">
                                   No rooms on {floorName} matching current filters.
                                 </p>
                               ) : (
-                                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                                <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
                                   {floorRooms.map((room) => {
                                     const roomBeds =
                                       bedsByRoomId.get(room.id) ?? [];
@@ -2810,49 +2823,56 @@ export function AccommodationsPricingPanel({
                                     return (
                                       <div
                                         key={room.id}
-                                        className="rounded-xl border border-slate-200 bg-slate-50/40 p-3.5"
+                                        className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
                                       >
-                                        <div className="flex items-start justify-between gap-2">
-                                          <div>
-                                            <div className="flex flex-wrap items-center gap-1.5">
-                                              <span className="text-sm font-bold text-slate-900">
-                                                Room {room.roomNumber}
-                                              </span>
-                                              <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 ring-1 ring-slate-200">
-                                                {room.roomType}
-                                              </span>
-                                              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                                                {basis === 'PER_ROOM'
-                                                  ? 'Per Room'
-                                                  : 'Per Bed'}
-                                              </span>
-                                              <span
-                                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                                  room.status === 'AVAILABLE'
-                                                    ? 'bg-emerald-50 text-emerald-700'
-                                                    : room.status === 'FULL'
-                                                      ? 'bg-amber-50 text-amber-700'
-                                                      : 'bg-slate-200 text-slate-600'
-                                                }`}
-                                              >
-                                                {room.status}
-                                              </span>
+                                        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
+                                          <div className="flex items-start gap-2.5 min-w-0">
+                                            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 border border-teal-200/80">
+                                              <DoorOpen className="h-4 w-4" aria-hidden="true" />
+                                            </span>
+                                            <div className="min-w-0">
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="text-sm sm:text-base font-bold text-slate-900">
+                                                  Room {room.roomNumber}
+                                                </span>
+                                                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                                  {room.roomType}
+                                                </span>
+                                                <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                                                  {basis === 'PER_ROOM'
+                                                    ? 'Per Room'
+                                                    : 'Per Bed'}
+                                                </span>
+                                                <span
+                                                  className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                                    room.status === 'AVAILABLE'
+                                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                                      : room.status === 'FULL'
+                                                        ? 'border-blue-200 bg-blue-50 text-blue-700'
+                                                        : room.status === 'MAINTENANCE'
+                                                          ? 'border-amber-200 bg-amber-50 text-amber-700'
+                                                          : 'border-slate-200 bg-slate-100 text-slate-600'
+                                                  }`}
+                                                >
+                                                  {room.status}
+                                                </span>
+                                              </div>
+                                              <p className="mt-1 text-xs text-slate-600">
+                                                {roomBeds.length}/{room.capacity} beds ·{' '}
+                                                {roomMonthly
+                                                  ? `${formatPaise(roomMonthly.amountPaise)}/mo (${roomMonthly.scope})`
+                                                  : 'No Monthly Tariff'}
+                                              </p>
                                             </div>
-                                            <p className="mt-1 text-[11px] text-slate-500">
-                                              {roomBeds.length}/{room.capacity} beds ·{' '}
-                                              {roomMonthly
-                                                ? `${formatPaise(roomMonthly.amountPaise)}/mo (${roomMonthly.scope})`
-                                                : 'No Monthly Tariff'}
-                                            </p>
                                           </div>
-                                          <div className="flex items-center gap-1.5">
+                                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                                             {roomBeds.length < room.capacity && (
                                               <button
                                                 type="button"
                                                 onClick={() =>
                                                   openAddBedForm(room)
                                                 }
-                                                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                                                className="min-h-[34px] rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
                                               >
                                                 + Bed
                                               </button>
@@ -2860,7 +2880,7 @@ export function AccommodationsPricingPanel({
                                             <button
                                               type="button"
                                               onClick={() => startEditRoom(room)}
-                                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                                              className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                                             >
                                               Edit
                                             </button>
@@ -2874,16 +2894,16 @@ export function AccommodationsPricingPanel({
                                                   detail: `${b.name} · ${roomBeds.length} bed(s)`,
                                                 })
                                               }
-                                              className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
+                                              className="min-h-[34px] rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
                                             >
                                               Delete
                                             </button>
                                           </div>
                                         </div>
 
-                                        <div className="mt-3 space-y-1.5">
+                                        <div className="mt-3 space-y-2">
                                           {roomBeds.length === 0 ? (
-                                            <p className="text-[11px] italic text-slate-400">
+                                            <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-xs italic text-slate-500">
                                               No beds created in this room yet.
                                             </p>
                                           ) : (
@@ -2915,30 +2935,34 @@ export function AccommodationsPricingPanel({
                                               return (
                                                 <div
                                                   key={bed.id}
-                                                  className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                                                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs"
                                                 >
-                                                  <div className="flex flex-wrap items-center gap-2">
+                                                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                                    <BedDouble
+                                                      className="h-4 w-4 shrink-0 text-slate-500"
+                                                      aria-hidden="true"
+                                                    />
                                                     <span className="font-semibold text-slate-900">
                                                       {bed.bedCode}
                                                     </span>
                                                     <span
-                                                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                                      className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
                                                         bed.status === 'VACANT'
-                                                          ? 'bg-emerald-50 text-emerald-700'
+                                                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                                                           : bed.status ===
                                                               'RESERVED'
-                                                            ? 'bg-indigo-50 text-indigo-700'
+                                                            ? 'border-amber-200 bg-amber-50 text-amber-700'
                                                             : bed.status ===
                                                                 'OCCUPIED'
-                                                              ? 'bg-slate-900 text-white'
-                                                              : 'bg-amber-50 text-amber-700'
+                                                              ? 'border-blue-200 bg-blue-50 text-blue-700'
+                                                              : 'border-slate-200 bg-slate-100 text-slate-600'
                                                       }`}
                                                     >
                                                       {bed.status}
                                                     </span>
                                                     {basis === 'PER_BED' &&
                                                       bedMonthly && (
-                                                        <span className="text-[11px] text-slate-500">
+                                                        <span className="text-xs font-medium text-slate-700">
                                                           {formatPaise(
                                                             bedMonthly.amountPaise
                                                           )}
@@ -2946,12 +2970,12 @@ export function AccommodationsPricingPanel({
                                                         </span>
                                                       )}
                                                     {occupant && (
-                                                      <span className="text-slate-600">
+                                                      <span className="text-slate-700 font-medium">
                                                         · {occupant.fullName}
                                                       </span>
                                                     )}
                                                     {!occupant && activeRes && (
-                                                      <span className="text-indigo-700">
+                                                      <span className="text-amber-800">
                                                         · Reserved until{' '}
                                                         {new Date(
                                                           activeRes.expiresAt
@@ -2960,13 +2984,13 @@ export function AccommodationsPricingPanel({
                                                     )}
                                                   </div>
                                                   {bed.status !== 'OCCUPIED' && (
-                                                    <div className="flex items-center gap-2">
+                                                    <div className="flex items-center gap-2.5 shrink-0">
                                                       <button
                                                         type="button"
                                                         onClick={() =>
                                                           startEditBed(bed)
                                                         }
-                                                        className="text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                                                        className="text-xs font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
                                                       >
                                                         Edit
                                                       </button>
@@ -2980,7 +3004,7 @@ export function AccommodationsPricingPanel({
                                                             detail: `${b.name} · Room ${room.roomNumber}`,
                                                           })
                                                         }
-                                                        className="text-[11px] font-medium text-rose-600 hover:text-rose-800"
+                                                        className="text-xs font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
                                                       >
                                                         Delete
                                                       </button>
@@ -3007,9 +3031,46 @@ export function AccommodationsPricingPanel({
             )}
           </div>
         </div>
-      ) : (
-        /* Pricing Tab: Fee Plans, Effective-Dated Pricing Rules Table & Bulk Pricing */
-        <div className="space-y-6">
+
+      {/* Collapsible Fee Plans & Pricing Section */}
+      <section
+        aria-label="Fee Plans & Pricing"
+        className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden"
+      >
+        <button
+          type="button"
+          aria-expanded={pricingExpanded}
+          onClick={() => setPricingExpanded((prev) => !prev)}
+          className="flex w-full items-center justify-between gap-3 px-4 py-4 sm:px-5 text-left hover:bg-slate-50 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-sm">
+              <Tag className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                Fee Plans &amp; Pricing
+              </h3>
+              <p className="text-xs text-slate-600 truncate">
+                {feePlans.length} fee plan{feePlans.length === 1 ? '' : 's'} ·{' '}
+                {pricingRules.length} pricing rule
+                {pricingRules.length === 1 ? '' : 's'} · Effective-dated &amp;
+                bulk tariff management
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700">
+            <span>{pricingExpanded ? 'Hide' : 'Manage'}</span>
+            {pricingExpanded ? (
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            )}
+          </span>
+        </button>
+
+        {pricingExpanded && (
+          <div className="border-t border-slate-200 bg-slate-50/40 p-4 sm:p-5 space-y-6">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {/* Fee Plans Column */}
             <div className="space-y-4">
@@ -3581,8 +3642,9 @@ export function AccommodationsPricingPanel({
               </div>
             )}
           </div>
-        </div>
-      )}
+          </div>
+        )}
+      </section>
 
       {/* Safe Delete Confirmation Dialog */}
       {deleteTarget && (

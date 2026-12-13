@@ -176,67 +176,85 @@ export function CashAccountsTab({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 min-w-0">
       {/* Account Cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {accounts.length === 0 ? (
-          <div className="col-span-full rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500">
+          <div className="col-span-full rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs sm:text-sm text-slate-500">
             No Cash, Bank, or UPI accounts configured yet. Create your first
             account below.
           </div>
         ) : (
-          accounts.map((acc) => (
-            <div
-              key={acc.id}
-              className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  {acc.accountType === 'CASH' ? (
-                    <Banknote className="h-4 w-4 text-emerald-600" />
-                  ) : acc.accountType === 'BANK' ? (
-                    <Landmark className="h-4 w-4 text-indigo-600" />
-                  ) : (
-                    <Smartphone className="h-4 w-4 text-sky-600" />
-                  )}
-                  <div>
-                    <h4 className="text-sm font-semibold text-slate-900">
-                      {acc.accountName}
-                    </h4>
-                    <p className="text-[11px] text-slate-500">
-                      {acc.accountType}
-                      {acc.accountNumberMasked
-                        ? ` · ${acc.accountNumberMasked}`
-                        : ''}
-                      {acc.upiHandle ? ` · ${acc.upiHandle}` : ''}
-                    </p>
+          accounts.map((acc) => {
+            const cardStyle =
+              acc.accountType === 'CASH'
+                ? 'border-emerald-200 bg-emerald-50/60'
+                : acc.accountType === 'BANK'
+                  ? 'border-blue-200 bg-blue-50/60'
+                  : 'border-cyan-200 bg-cyan-50/60';
+            const iconBg =
+              acc.accountType === 'CASH'
+                ? 'from-emerald-500 to-green-600'
+                : acc.accountType === 'BANK'
+                  ? 'from-blue-500 to-indigo-600'
+                  : 'from-cyan-500 to-sky-600';
+            return (
+              <div
+                key={acc.id}
+                className={`rounded-2xl border p-4 sm:p-5 shadow-xs ${cardStyle}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${iconBg} text-white shadow-sm`}
+                    >
+                      {acc.accountType === 'CASH' ? (
+                        <Banknote className="h-5 w-5" aria-hidden="true" />
+                      ) : acc.accountType === 'BANK' ? (
+                        <Landmark className="h-5 w-5" aria-hidden="true" />
+                      ) : (
+                        <Smartphone className="h-5 w-5" aria-hidden="true" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-bold text-slate-900 truncate">
+                        {acc.accountName}
+                      </h4>
+                      <p className="text-[11px] text-slate-600 truncate">
+                        {acc.accountType}
+                        {acc.accountNumberMasked
+                          ? ` · ${acc.accountNumberMasked}`
+                          : ''}
+                        {acc.upiHandle ? ` · ${acc.upiHandle}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1 shrink-0">
+                    {acc.isDefault && (
+                      <Badge className="border-sky-200 bg-white text-sky-700">
+                        Default
+                      </Badge>
+                    )}
+                    <Badge
+                      className={
+                        acc.isActive
+                          ? 'border-emerald-200 bg-white text-emerald-700'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }
+                    >
+                      {acc.isActive ? 'Active' : 'Inactive'}
+                    </Badge>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-1">
-                  {acc.isDefault && (
-                    <Badge className="border-sky-200 bg-sky-50 text-sky-700">
-                      Default
-                    </Badge>
-                  )}
-                  <Badge
-                    className={
-                      acc.isActive
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                        : 'border-slate-200 bg-slate-50 text-slate-600'
-                    }
-                  >
-                    {acc.isActive ? 'Active' : 'Inactive'}
-                  </Badge>
-                </div>
+                <p className="mt-4 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+                  {formatPaise(acc.currentBalancePaise)}
+                </p>
+                <p className="mt-1 text-xs text-slate-600">
+                  Opening balance: {formatPaise(acc.openingBalancePaise)}
+                </p>
               </div>
-              <p className="mt-3 text-xl font-bold text-slate-900">
-                {formatPaise(acc.currentBalancePaise)}
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-500">
-                Opening balance: {formatPaise(acc.openingBalancePaise)}
-              </p>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -244,11 +262,13 @@ export function CashAccountsTab({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <form
           onSubmit={handleCreateAccount}
-          className="space-y-3 rounded-xl border border-slate-200 bg-white p-4"
+          className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs"
         >
-          <div className="flex items-center gap-2">
-            <Plus className="h-4 w-4 text-indigo-600" />
-            <h3 className="text-sm font-semibold text-slate-900">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-xs">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <h3 className="text-sm font-bold text-slate-900">
               Add Cash / Bank / UPI Account
             </h3>
           </div>
@@ -257,7 +277,7 @@ export function CashAccountsTab({
             value={accountName}
             onChange={(e) => setAccountName(e.target.value)}
             placeholder="Account name (e.g. Main Hostel Cash)"
-            className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs"
+            className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
           />
           <div className="grid grid-cols-2 gap-2">
             <select
@@ -265,7 +285,7 @@ export function CashAccountsTab({
               onChange={(e) =>
                 setAccountType(e.target.value as FinancialAccountType)
               }
-              className="h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
             >
               <option value="CASH">Cash</option>
               <option value="BANK">Bank</option>
@@ -278,7 +298,7 @@ export function CashAccountsTab({
               value={openingBalanceRupees}
               onChange={(e) => setOpeningBalanceRupees(e.target.value)}
               placeholder="Opening ₹"
-              className="h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
             />
           </div>
           {accountType === 'BANK' && (
@@ -286,7 +306,7 @@ export function CashAccountsTab({
               value={accountNumberMasked}
               onChange={(e) => setAccountNumberMasked(e.target.value)}
               placeholder="Masked A/C (e.g. XXXX-4812)"
-              className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs"
+              className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
             />
           )}
           {accountType === 'UPI' && (
@@ -294,7 +314,7 @@ export function CashAccountsTab({
               value={upiHandle}
               onChange={(e) => setUpiHandle(e.target.value)}
               placeholder="UPI handle (e.g. hostel@okaxis)"
-              className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs"
+              className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
             />
           )}
           <label className="flex items-center gap-2 text-xs text-slate-700">
@@ -305,30 +325,39 @@ export function CashAccountsTab({
             />
             Set as default account
           </label>
-          <Button type="submit" size="sm" disabled={busy}>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={busy}
+            className="min-h-[40px] rounded-xl px-4 text-xs font-semibold"
+          >
             Create Account
           </Button>
         </form>
 
         <form
           onSubmit={handleTransfer}
-          className="space-y-3 rounded-xl border border-slate-200 bg-white p-4"
+          className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs"
         >
-          <div className="flex items-center gap-2">
-            <ArrowLeftRight className="h-4 w-4 text-sky-600" />
-            <h3 className="text-sm font-semibold text-slate-900">
-              Internal Money Transfer
-            </h3>
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-500 to-sky-600 text-white shadow-xs">
+              <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Internal Money Transfer
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Moves cash between accounts atomically. Excluded from P&amp;L.
+              </p>
+            </div>
           </div>
-          <p className="text-[11px] text-slate-500">
-            Moves cash between accounts atomically. Excluded from P&amp;L.
-          </p>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <select
               required
               value={fromAccountId}
               onChange={(e) => setFromAccountId(e.target.value)}
-              className="h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
             >
               <option value="">From account...</option>
               {accounts.map((a) => (
@@ -341,7 +370,7 @@ export function CashAccountsTab({
               required
               value={toAccountId}
               onChange={(e) => setToAccountId(e.target.value)}
-              className="h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
             >
               <option value="">To account...</option>
               {accounts.map((a) => (
@@ -360,50 +389,60 @@ export function CashAccountsTab({
               value={transferAmountRupees}
               onChange={(e) => setTransferAmountRupees(e.target.value)}
               placeholder="Amount ₹"
-              className="h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
             />
             <input
               type="date"
               value={transferDate}
               onChange={(e) => setTransferDate(e.target.value)}
-              className="h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
             />
           </div>
           <input
             value={transferRef}
             onChange={(e) => setTransferRef(e.target.value)}
             placeholder="Reference / UTR (optional)"
-            className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs"
+            className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
           />
           <input
             value={transferDesc}
             onChange={(e) => setTransferDesc(e.target.value)}
             placeholder="Note (e.g. Cash deposit to bank)"
-            className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs"
+            className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
           />
-          <Button type="submit" size="sm" variant="secondary" disabled={busy}>
+          <Button
+            type="submit"
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            className="min-h-[40px] rounded-xl px-4 text-xs font-semibold"
+          >
             Record Transfer
           </Button>
         </form>
 
         <form
           onSubmit={handleReconcile}
-          className="space-y-3 rounded-xl border border-slate-200 bg-white p-4"
+          className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs"
         >
-          <div className="flex items-center gap-2">
-            <Scale className="h-4 w-4 text-amber-600" />
-            <h3 className="text-sm font-semibold text-slate-900">
-              Account Reconciliation
-            </h3>
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-xs">
+              <Scale className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Account Reconciliation
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Adjust ledger to verified physical cash or bank balance.
+              </p>
+            </div>
           </div>
-          <p className="text-[11px] text-slate-500">
-            Adjust ledger to verified physical cash or bank statement balance.
-          </p>
           <select
             required
             value={reconcileAccountId}
             onChange={(e) => setReconcileAccountId(e.target.value)}
-            className="h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-xs"
+            className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs"
           >
             <option value="">Select account...</option>
             {accounts.map((a) => (
@@ -420,27 +459,33 @@ export function CashAccountsTab({
             value={actualBalanceRupees}
             onChange={(e) => setActualBalanceRupees(e.target.value)}
             placeholder="Actual verified balance ₹"
-            className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs"
+            className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
           />
           <input
             required
             value={reconcileReason}
             onChange={(e) => setReconcileReason(e.target.value)}
             placeholder="Reconciliation reason (audited)"
-            className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-xs"
+            className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
           />
-          <Button type="submit" size="sm" variant="secondary" disabled={busy}>
-            <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
+          <Button
+            type="submit"
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            className="min-h-[40px] rounded-xl px-4 text-xs font-semibold"
+          >
+            <CheckCircle2 className="mr-1.5 h-4 w-4" />
             Reconcile Balance
           </Button>
         </form>
       </div>
 
       {/* Account Transaction Ledger */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               Account Transaction Ledger ({filteredTx.length})
             </h3>
             <p className="text-xs text-slate-500">
@@ -451,7 +496,7 @@ export function CashAccountsTab({
             <select
               value={filterAccountId}
               onChange={(e) => setFilterAccountId(e.target.value)}
-              className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
             >
               <option value="">All accounts</option>
               {accounts.map((a) => (
@@ -463,7 +508,7 @@ export function CashAccountsTab({
             <select
               value={filterSourceType}
               onChange={(e) => setFilterSourceType(e.target.value)}
-              className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-sm"
             >
               <option value="">All entry types</option>
               <option value="OPENING_BALANCE">Opening Balance</option>
@@ -477,16 +522,65 @@ export function CashAccountsTab({
           </div>
         </div>
 
-        <div className="mt-3 overflow-x-auto">
+        {/* Mobile Ledger Cards */}
+        <div className="mt-4 space-y-2.5 sm:hidden">
+          {filteredTx.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+              No ledger transactions match the selected filters.
+            </div>
+          ) : (
+            filteredTx.map((tx) => {
+              const acc = accountById.get(tx.accountId);
+              return (
+                <div
+                  key={tx.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900 truncate">
+                      {acc?.accountName ?? tx.accountId}
+                    </span>
+                    <span
+                      className={`text-sm font-bold tabular-nums ${
+                        tx.direction === 'CREDIT'
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                      }`}
+                    >
+                      {tx.direction === 'CREDIT' ? '+' : '−'}
+                      {formatPaise(tx.amountPaise)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-700">{tx.description}</p>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                    <span>{tx.transactionDate}</span>
+                    <Badge
+                      className={
+                        tx.direction === 'CREDIT'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-amber-200 bg-amber-50 text-amber-700'
+                      }
+                    >
+                      {tx.sourceType}
+                    </Badge>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Ledger Table */}
+        <div className="mt-4 hidden sm:block overflow-x-auto">
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+            <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
               <tr>
-                <th className="px-3 py-2">Date</th>
-                <th className="px-3 py-2">Account</th>
-                <th className="px-3 py-2">Type</th>
-                <th className="px-3 py-2">Description</th>
-                <th className="px-3 py-2">Reference</th>
-                <th className="px-3 py-2 text-right">Amount</th>
+                <th className="px-3.5 py-2.5">Date</th>
+                <th className="px-3.5 py-2.5">Account</th>
+                <th className="px-3.5 py-2.5">Type</th>
+                <th className="px-3.5 py-2.5">Description</th>
+                <th className="px-3.5 py-2.5">Reference</th>
+                <th className="px-3.5 py-2.5 text-right">Amount</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -494,7 +588,7 @@ export function CashAccountsTab({
                 <tr>
                   <td
                     colSpan={6}
-                    className="px-3 py-6 text-center text-slate-500"
+                    className="px-3.5 py-8 text-center text-slate-500"
                   >
                     No ledger transactions match the selected filters.
                   </td>
@@ -503,14 +597,14 @@ export function CashAccountsTab({
                 filteredTx.map((tx) => {
                   const acc = accountById.get(tx.accountId);
                   return (
-                    <tr key={tx.id}>
-                      <td className="px-3 py-2 whitespace-nowrap text-slate-700">
+                    <tr key={tx.id} className="hover:bg-slate-50/70">
+                      <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-700">
                         {tx.transactionDate}
                       </td>
-                      <td className="px-3 py-2 font-medium text-slate-900">
+                      <td className="px-3.5 py-2.5 font-semibold text-slate-900">
                         {acc?.accountName ?? tx.accountId}
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="px-3.5 py-2.5">
                         <Badge
                           className={
                             tx.direction === 'CREDIT'
@@ -521,14 +615,14 @@ export function CashAccountsTab({
                           {tx.sourceType}
                         </Badge>
                       </td>
-                      <td className="px-3 py-2 text-slate-700">
+                      <td className="px-3.5 py-2.5 text-slate-700">
                         {tx.description}
                       </td>
-                      <td className="px-3 py-2 text-slate-500">
+                      <td className="px-3.5 py-2.5 text-slate-500">
                         {tx.referenceCode ?? '—'}
                       </td>
                       <td
-                        className={`px-3 py-2 text-right font-semibold whitespace-nowrap ${
+                        className={`px-3.5 py-2.5 text-right font-semibold whitespace-nowrap tabular-nums ${
                           tx.direction === 'CREDIT'
                             ? 'text-emerald-700'
                             : 'text-rose-700'

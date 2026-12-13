@@ -984,6 +984,26 @@ CREATE TABLE IF NOT EXISTS "recurring_expense_occurrences" (
 CREATE UNIQUE INDEX IF NOT EXISTS "recurring_expense_occurrences_sched_date_uq" ON "recurring_expense_occurrences" ("schedule_id","occurrence_date");--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "recurring_expense_occurrences_status_date_idx" ON "recurring_expense_occurrences" ("status","occurrence_date");`;
 
+const MIGRATION_0010_SQL = `ALTER TABLE "student_applications" ADD COLUMN IF NOT EXISTS "requested_advance_paise" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "application_advance_payments" (
+\t"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+\t"application_id" uuid NOT NULL REFERENCES "public"."student_applications"("id") ON DELETE cascade,
+\t"student_id" uuid REFERENCES "public"."student_profiles"("id") ON DELETE set null,
+\t"amount_paise" integer NOT NULL,
+\t"currency" varchar(8) DEFAULT 'INR' NOT NULL,
+\t"payment_date" date NOT NULL,
+\t"payment_method" varchar(24) NOT NULL,
+\t"reference_number" varchar(120),
+\t"remarks" text,
+\t"idempotency_key" varchar(160),
+\t"recorded_by_user_id" uuid REFERENCES "public"."hostel_users"("id") ON DELETE set null,
+\t"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+\tCONSTRAINT "application_advance_payments_amount_pos_chk" CHECK ("amount_paise" > 0)
+);--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "application_advance_payments_idemp_uq" ON "application_advance_payments" ("application_id","idempotency_key");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "application_advance_payments_app_date_idx" ON "application_advance_payments" ("application_id","payment_date");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "application_advance_payments_student_idx" ON "application_advance_payments" ("student_id");`;
+
 function splitStatements(rawSql: string): string[] {
   return rawSql
     .split('--> statement-breakpoint')
@@ -1061,6 +1081,84 @@ export const HOSTEL_MIGRATIONS: readonly HostelSqlMigration[] = [
     when: 1796650000000,
     rawSql: MIGRATION_0009_SQL,
     statements: splitStatements(MIGRATION_0009_SQL),
+  },
+  {
+    idx: 10,
+    tag: '0010_admission_advance_payments',
+    when: 1796740000000,
+    rawSql: MIGRATION_0010_SQL,
+    statements: splitStatements(MIGRATION_0010_SQL),
+  },
+  {
+    idx: 11,
+    tag: '0011_student_cash_payment_requests',
+    when: 1796830000000,
+    rawSql: `CREATE TABLE IF NOT EXISTS "student_cash_payment_requests" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"fee_record_id" uuid NOT NULL,
+	"student_id" uuid NOT NULL,
+	"amount_paise" integer NOT NULL,
+	"currency" varchar(8) DEFAULT 'INR' NOT NULL,
+	"payment_date" date NOT NULL,
+	"notes" text,
+	"status" varchar(32) DEFAULT 'PENDING_VERIFICATION' NOT NULL,
+	"reviewed_by_user_id" uuid,
+	"reviewed_at" timestamp with time zone,
+	"rejection_reason" text,
+	"resulting_payment_id" uuid,
+	"idempotency_key" varchar(160),
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "student_cash_payment_requests_amount_pos_chk" CHECK ("student_cash_payment_requests"."amount_paise" > 0)
+);--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "student_cash_payment_requests" ADD CONSTRAINT "student_cash_payment_requests_fee_record_id_student_fee_records_id_fk" FOREIGN KEY ("fee_record_id") REFERENCES "public"."student_fee_records"("id") ON DELETE restrict ON UPDATE no action;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "student_cash_payment_requests" ADD CONSTRAINT "student_cash_payment_requests_student_id_student_profiles_id_fk" FOREIGN KEY ("student_id") REFERENCES "public"."student_profiles"("id") ON DELETE restrict ON UPDATE no action;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "student_cash_payment_requests" ADD CONSTRAINT "student_cash_payment_requests_reviewed_by_user_id_hostel_users_id_fk" FOREIGN KEY ("reviewed_by_user_id") REFERENCES "public"."hostel_users"("id") ON DELETE set null ON UPDATE no action;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "student_cash_payment_requests" ADD CONSTRAINT "student_cash_payment_requests_resulting_payment_id_student_payments_id_fk" FOREIGN KEY ("resulting_payment_id") REFERENCES "public"."student_payments"("id") ON DELETE set null ON UPDATE no action;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "student_cash_requests_idemp_uq" ON "student_cash_payment_requests" USING btree ("student_id","idempotency_key");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "student_cash_requests_student_status_idx" ON "student_cash_payment_requests" USING btree ("student_id","status");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "student_cash_requests_fee_record_idx" ON "student_cash_payment_requests" USING btree ("fee_record_id");`,
+    statements: splitStatements(`CREATE TABLE IF NOT EXISTS "student_cash_payment_requests" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"fee_record_id" uuid NOT NULL,
+	"student_id" uuid NOT NULL,
+	"amount_paise" integer NOT NULL,
+	"currency" varchar(8) DEFAULT 'INR' NOT NULL,
+	"payment_date" date NOT NULL,
+	"notes" text,
+	"status" varchar(32) DEFAULT 'PENDING_VERIFICATION' NOT NULL,
+	"reviewed_by_user_id" uuid,
+	"reviewed_at" timestamp with time zone,
+	"rejection_reason" text,
+	"resulting_payment_id" uuid,
+	"idempotency_key" varchar(160),
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "student_cash_payment_requests_amount_pos_chk" CHECK ("student_cash_payment_requests"."amount_paise" > 0)
+);--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "student_cash_payment_requests" ADD CONSTRAINT "student_cash_payment_requests_fee_record_id_student_fee_records_id_fk" FOREIGN KEY ("fee_record_id") REFERENCES "public"."student_fee_records"("id") ON DELETE restrict ON UPDATE no action;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "student_cash_payment_requests" ADD CONSTRAINT "student_cash_payment_requests_student_id_student_profiles_id_fk" FOREIGN KEY ("student_id") REFERENCES "public"."student_profiles"("id") ON DELETE restrict ON UPDATE no action;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "student_cash_payment_requests" ADD CONSTRAINT "student_cash_payment_requests_reviewed_by_user_id_hostel_users_id_fk" FOREIGN KEY ("reviewed_by_user_id") REFERENCES "public"."hostel_users"("id") ON DELETE set null ON UPDATE no action;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "student_cash_payment_requests" ADD CONSTRAINT "student_cash_payment_requests_resulting_payment_id_student_payments_id_fk" FOREIGN KEY ("resulting_payment_id") REFERENCES "public"."student_payments"("id") ON DELETE set null ON UPDATE no action;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "student_cash_requests_idemp_uq" ON "student_cash_payment_requests" USING btree ("student_id","idempotency_key");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "student_cash_requests_student_status_idx" ON "student_cash_payment_requests" USING btree ("student_id","status");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "student_cash_requests_fee_record_idx" ON "student_cash_payment_requests" USING btree ("fee_record_id");`),
   },
 ];
 

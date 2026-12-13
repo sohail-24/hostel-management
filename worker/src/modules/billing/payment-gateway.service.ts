@@ -255,8 +255,280 @@ export class TenantPaymentGatewayService {
     private readonly keyVersion = 'v1',
     private readonly controlManagedGatewayResolver?: (
       provider: PaymentGatewayProvider
-    ) => Promise<{ configured: boolean; webhookSecret?: string } | null>
+    ) => Promise<{
+      configured: boolean;
+      keyId?: string;
+      keySecret?: string;
+      webhookSecret?: string;
+    } | null>
   ) {}
+
+  private async resolveActiveRazorpaySecrets(): Promise<{
+    gatewayId: string | null;
+    keyId: string;
+    keySecret: string;
+  } | null> {
+    const controlGateway = await this.controlManagedGatewayResolver?.(
+      'RAZORPAY'
+    );
+    if (
+      controlGateway?.configured &&
+      controlGateway.keyId &&
+      controlGateway.keySecret
+    ) {
+      return {
+        gatewayId: null,
+        keyId: controlGateway.keyId,
+        keySecret: controlGateway.keySecret,
+      };
+    }
+
+    const gateway = await this.store.findActiveGatewayByProvider('RAZORPAY');
+    if (!gateway) return null;
+
+    const aad = buildEnvelopeAad(
+      'HOSTEL',
+      this.tenantId,
+      'PAYMENT_GATEWAY_CREDENTIALS',
+      gateway.keyVersion
+    );
+    const decrypted = JSON.parse(
+      await decryptSecretEnvelope({
+        envelope: gateway.encryptedCredentialsEnvelope,
+        masterKeyB64: this.masterKeyB64,
+        expectedAad: aad,
+      })
+    ) as EncryptedGatewayCredentialsPayload;
+
+    if (!decrypted.keyId || !decrypted.keySecret) return null;
+    return {
+      gatewayId: gateway.id,
+      keyId: decrypted.keyId,
+      keySecret: decrypted.keySecret,
+    };
+  }
+
+  async isRazorpayEnabled(): Promise<boolean> {
+    const controlGateway = await this.controlManagedGatewayResolver?.(
+      'RAZORPAY'
+    );
+    if (controlGateway?.configured) return true;
+    const gateway = await this.store.findActiveGatewayByProvider('RAZORPAY');
+    return Boolean(gateway);
+  }
+
+  async createStudentRazorpayOrder(input: {
+    actorUserId: string;
+    studentId: string;
+    feeRecordId: string;
+    idempotencyKey?: string | null;
+  }): Promise<{
+    attemptId: string;
+    orderId: string;
+    keyId: string;
+    amountPaise: number;
+    currency: string;
+    invoiceNumber: string | null;
+  }> {
+    const invoice = await this.store.findFeeRecordSummary(input.feeRecordId);
+    if (!invoice || invoice.studentId !== input.studentId) {
+      throw new AppError('NOT_FOUND', 'Invoice not found.', 404);
+    }
+
+    const outstanding = Math.max(
+      0,
+      invoice.amountDuePaise - invoice.amountPaidPaise
+    );
+    if (outstanding <= 0) {
+      throw new AppError(
+        'INVOICE_ALREADY_PAID',
+        'This invoice has no remaining outstanding balance.',
+        409
+      );
+    }
+
+    const razorpaySecrets = await this.resolveActiveRazorpaySecrets();
+    if (!razorpaySecrets) {
+      throw new AppError(
+        'GATEWAY_NOT_CONFIGURED',
+        'Razorpay UPI online payment is not configured for this hostel yet.',
+        409
+      );
+    }
+
+    if (input.idempotencyKey) {
+      const existing = await this.store.findAttemptByIdempotencyKey(
+        input.idempotencyKey
+      );
+      if (
+        existing &&
+        existing.studentId === input.studentId &&
+        existing.feeRecordId === invoice.id &&
+        existing.amountPaise === outstanding &&
+        existing.status !== 'FAILED' &&
+        existing.status !== 'EXPIRED'
+      ) {
+        return {
+          attemptId: existing.id,
+          orderId: existing.gatewayOrderId,
+          keyId: razorpaySecrets.keyId,
+          amountPaise: existing.amountPaise,
+          currency: existing.currency,
+          invoiceNumber: invoice.invoiceNumber ?? invoice.billingPeriodLabel,
+        };
+      }
+    }
+
+    const authHeader = `Basic ${btoa(
+      `${razorpaySecrets.keyId}:${razorpaySecrets.keySecret}`
+    )}`;
+    const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
+      method: 'POST',
+      headers: {
+        Authorization: authHeader,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: outstanding,
+        currency: invoice.currency,
+        receipt: (invoice.invoiceNumber ?? invoice.id).slice(0, 40),
+        notes: {
+          tenantId: this.tenantId,
+          feeRecordId: invoice.id,
+          studentId: invoice.studentId,
+        },
+      }),
+    });
+    if (!rzpRes.ok) {
+      throw new AppError(
+        'GATEWAY_ORDER_FAILED',
+        `Unable to initialize Razorpay payment order (HTTP ${rzpRes.status}).`,
+        502
+      );
+    }
+    const rzpBody = (await rzpRes.json()) as { id?: string };
+    const orderId = rzpBody.id?.trim();
+    if (!orderId) {
+      throw new AppError(
+        'GATEWAY_ORDER_FAILED',
+        'Razorpay did not return a valid order identifier.',
+        502
+      );
+    }
+
+    const attempt = await this.store.createAttempt({
+      feeRecordId: invoice.id,
+      studentId: invoice.studentId,
+      gatewayId: razorpaySecrets.gatewayId,
+      provider: 'RAZORPAY',
+      amountPaise: outstanding,
+      currency: invoice.currency,
+      gatewayOrderId: orderId,
+      idempotencyKey: input.idempotencyKey ?? null,
+      initiatedByUserId: input.actorUserId,
+    });
+
+    return {
+      attemptId: attempt.id,
+      orderId: attempt.gatewayOrderId,
+      keyId: razorpaySecrets.keyId,
+      amountPaise: attempt.amountPaise,
+      currency: attempt.currency,
+      invoiceNumber: invoice.invoiceNumber ?? invoice.billingPeriodLabel,
+    };
+  }
+
+  async verifyStudentRazorpayPayment(input: {
+    actorUserId: string;
+    studentId: string;
+    feeRecordId: string;
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    razorpaySignature: string;
+  }): Promise<{ payment: CapturedPaymentRecord; deduplicated: boolean }> {
+    const orderId = input.razorpayOrderId.trim();
+    const paymentId = input.razorpayPaymentId.trim();
+    const sig = input.razorpaySignature.trim().toLowerCase();
+    if (!orderId || !paymentId || !sig) {
+      throw new AppError(
+        'INVALID_INPUT',
+        'Razorpay order ID, payment ID, and signature are required.',
+        400
+      );
+    }
+
+    const attempt = await this.store.findAttemptByOrderId(orderId);
+    if (
+      !attempt ||
+      attempt.studentId !== input.studentId ||
+      attempt.feeRecordId !== input.feeRecordId
+    ) {
+      throw new AppError('NOT_FOUND', 'Payment order not found.', 404);
+    }
+
+    const razorpaySecrets = await this.resolveActiveRazorpaySecrets();
+    if (!razorpaySecrets) {
+      throw new AppError(
+        'GATEWAY_NOT_CONFIGURED',
+        'Razorpay credentials are not configured for this hostel.',
+        409
+      );
+    }
+
+    const expectedSig = await computeHmacSha256Hex(
+      razorpaySecrets.keySecret,
+      `${orderId}|${paymentId}`
+    );
+    if (!constantTimeEqualStrings(expectedSig, sig)) {
+      throw new AppError(
+        'INVALID_PAYMENT_SIGNATURE',
+        'Razorpay payment signature verification failed.',
+        401
+      );
+    }
+
+    const existingPayment = await this.store.findPaymentByGatewayPaymentId(
+      paymentId
+    );
+    if (existingPayment) {
+      return { payment: existingPayment, deduplicated: true };
+    }
+
+    const now = new Date();
+    const payment = await this.store.insertCapturedPaymentAndUpdateInvoice({
+      feeRecordId: attempt.feeRecordId,
+      studentId: attempt.studentId,
+      amountPaise: attempt.amountPaise,
+      currency: attempt.currency,
+      paymentMethod: 'RAZORPAY',
+      gatewayOrderId: attempt.gatewayOrderId,
+      gatewayPaymentId: paymentId,
+      recordedByUserId: input.actorUserId,
+      now,
+    });
+
+    await this.store.updateAttemptStatus({
+      attemptId: attempt.id,
+      status: 'SUCCEEDED',
+      failureReason: null,
+      now,
+    });
+
+    await this.store.recordAudit({
+      actorUserId: input.actorUserId,
+      action: 'STUDENT_RAZORPAY_PAYMENT_VERIFIED',
+      entityType: 'student_payments',
+      entityId: payment.id,
+      newValueJson: {
+        feeRecordId: payment.feeRecordId,
+        amountPaise: payment.amountPaise,
+        gatewayOrderId: orderId,
+        gatewayPaymentId: paymentId,
+      },
+    });
+
+    return { payment, deduplicated: false };
+  }
 
   async listGateways(): Promise<PaymentGatewaySummary[]> {
     const rows = await this.store.listGateways();
@@ -499,6 +771,14 @@ export class TenantPaymentGatewayService {
         gatewayPaymentId?: string;
         amountPaise?: number;
         failureReason?: string;
+        payment?: {
+          entity?: {
+            id?: string;
+            order_id?: string;
+            amount?: number;
+            error_description?: string;
+          };
+        };
       };
     };
 
@@ -529,8 +809,15 @@ export class TenantPaymentGatewayService {
 
     const payloadSha = await sha256Hex(input.rawBody);
     const now = new Date();
-    const orderId = parsed.payload?.gatewayOrderId?.trim() ?? '';
-    const gatewayPaymentId = parsed.payload?.gatewayPaymentId?.trim() ?? '';
+    const rzpEntity = parsed.payload?.payment?.entity;
+    const orderId =
+      parsed.payload?.gatewayOrderId?.trim() ||
+      rzpEntity?.order_id?.trim() ||
+      '';
+    const gatewayPaymentId =
+      parsed.payload?.gatewayPaymentId?.trim() ||
+      rzpEntity?.id?.trim() ||
+      '';
 
     const attempt = orderId ? await this.store.findAttemptByOrderId(orderId) : null;
     if (!attempt) {
@@ -581,7 +868,9 @@ export class TenantPaymentGatewayService {
         typeof parsed.payload?.amountPaise === 'number' &&
         parsed.payload.amountPaise > 0
           ? parsed.payload.amountPaise
-          : attempt.amountPaise;
+          : typeof rzpEntity?.amount === 'number' && rzpEntity.amount > 0
+            ? rzpEntity.amount
+            : attempt.amountPaise;
 
       const payment = await this.store.insertCapturedPaymentAndUpdateInvoice({
         feeRecordId: attempt.feeRecordId,
@@ -649,6 +938,7 @@ export class TenantPaymentGatewayService {
     if (parsed.event === 'payment.failed') {
       const failureReason =
         parsed.payload?.failureReason?.slice(0, 200) ??
+        rzpEntity?.error_description?.slice(0, 200) ??
         'Gateway reported payment failure.';
       await this.store.updateAttemptStatus({
         attemptId: attempt.id,

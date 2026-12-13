@@ -263,9 +263,14 @@ export function createApp(deps: AppDependencies = {}): Hono<AppEnv> {
           masterKeyB64,
           expectedAad: aad,
         })
-      ) as { test?: { webhookSecret?: string }; live?: { webhookSecret?: string } };
+      ) as {
+        test?: { keyId?: string; keySecret?: string; webhookSecret?: string };
+        live?: { keyId?: string; keySecret?: string; webhookSecret?: string };
+      };
       return {
         configured: true,
+        keyId: decrypted[mode]?.keyId,
+        keySecret: decrypted[mode]?.keySecret,
         webhookSecret: decrypted[mode]?.webhookSecret,
       };
     };
